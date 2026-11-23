@@ -166,7 +166,9 @@ TEST(TrackJson, IsValidJsonWithAllFields) {
     ASSERT_TRUE(fs.isOpened());
     EXPECT_EQ(static_cast<int>(fs["width"]), 1280);
     EXPECT_EQ(static_cast<int>(fs["height"]), 1024);
-    EXPECT_DOUBLE_EQ(static_cast<double>(fs["t_ns"]), 9876543210123.0);
+    // 64-bit integers are checked in the text: OpenCV 4.6's JSON reader (Linux distro
+    // package) parses integers as 32-bit and would truncate them.
+    EXPECT_NE(s.find("\"frame\":123456789012,\"t_ns\":9876543210123,"), std::string::npos) << s;
     const cv::FileNode tracks = fs["tracks"];
     ASSERT_TRUE(tracks.isSeq());
     ASSERT_EQ(tracks.size(), 2u);
