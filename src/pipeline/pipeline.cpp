@@ -39,6 +39,11 @@ std::string PipelineStats::report() const {
                                static_cast<unsigned long long>(captured),
                                static_cast<unsigned long long>(processed),
                                static_cast<unsigned long long>(dropped), elapsed_s);
+    if (dropped > 0) {
+        r += cv::format("  drops: %llu queue full, %llu no free frame buffer\n",
+                        static_cast<unsigned long long>(dropped - dropped_no_buffer),
+                        static_cast<unsigned long long>(dropped_no_buffer));
+    }
     r += cv::format("  rates: capture %.1f fps, tracking %.1f fps, detector %.1f Hz (%llu runs)\n",
                     capture_fps, process_fps, detector_hz,
                     static_cast<unsigned long long>(detector_runs));
@@ -143,6 +148,7 @@ void Pipeline::captureLoop() {
                 }
                 ++captured_;
                 ++dropped_;
+                ++dropped_no_buffer_;
                 continue;
             }
             shortPause();
@@ -193,12 +199,27 @@ void Pipeline::trackLoop() {
         const int64_t t0 = nowNs();
         const Frame& frame = *item.frame;
 
+        // Time went backwards (looped file, restarted camera or stream): the tracker resets
+        // itself, and frames and detections from the old timeline must go too. Otherwise
+        // the catch-up window (trimmed by timestamp) would never release them and the
+        // frame pool would run dry.
+        const bool time_jumped = !recent_.empty() && frame.t_ns < recent_.back()->t_ns;
+        if (time_jumped) {
+            recent_.clear();
+        }
+
         // 1. Fold in detections that finished since the last frame (computed on older frames).
         {
             const std::lock_guard<std::mutex> lock(results_m_);
             pending.swap(results_);
         }
+        if (time_jumped) {
+            pending.clear();
+        }
         for (auto& r : pending) {
+            if (r.frame->t_ns > frame.t_ns) {
+                continue;  // computed on a frame from before a time jump
+            }
             std::vector<const Frame*> newer;
             for (const auto& rf : recent_) {
                 if (rf->t_ns > r.frame->t_ns) {
@@ -305,6 +326,7 @@ PipelineStats Pipeline::stats() const {
     s.captured = captured_.load();
     s.processed = processed_.load();
     s.dropped = dropped_.load();
+    s.dropped_no_buffer = dropped_no_buffer_.load();
     s.detector_runs = detector_runs_.load();
     const int64_t end = end_wall_ns_.load() > 0 ? end_wall_ns_.load() : nowNs();
     s.elapsed_s = start_wall_ns_ > 0 ? nsToSeconds(end - start_wall_ns_) : 0.0;

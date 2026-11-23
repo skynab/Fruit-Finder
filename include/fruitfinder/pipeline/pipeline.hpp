@@ -42,6 +42,7 @@ struct PipelineStats {
     uint64_t captured = 0;
     uint64_t processed = 0;
     uint64_t dropped = 0;            ///< frames discarded because tracking fell behind
+    uint64_t dropped_no_buffer = 0;  ///< ... of which: no free pool frame (vs. queue full)
     uint64_t detector_runs = 0;
     double elapsed_s = 0.0;
     double capture_fps = 0.0;
@@ -141,7 +142,8 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> finished_{false};
     std::atomic<bool> detector_busy_{false};
-    std::atomic<uint64_t> captured_{0}, processed_{0}, dropped_{0}, detector_runs_{0};
+    std::atomic<uint64_t> captured_{0}, processed_{0}, dropped_{0}, dropped_no_buffer_{0},
+        detector_runs_{0};
     int64_t start_wall_ns_ = 0;
     std::atomic<int64_t> end_wall_ns_{0};
 

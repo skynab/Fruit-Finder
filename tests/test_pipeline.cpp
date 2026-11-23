@@ -301,6 +301,54 @@ TEST(Pipeline, AsyncDetectorWithLatencyTracksHighSpeedScene) {
     EXPECT_GT(sum.idf1, 0.75) << eval.report() << st.report();
 }
 
+namespace {
+/// Live source whose timestamps restart every @p period frames (like a looped clip or a
+/// restarted camera/stream).
+class RestartingLiveSource final : public IFrameSource {
+public:
+    RestartingLiveSource(int total, int period) : total_(total), period_(period) {}
+    bool open() override { return true; }
+    bool read(Frame& out) override {
+        if (n_ >= total_) {
+            return false;
+        }
+        out.id = static_cast<uint64_t>(n_);
+        out.t_ns = static_cast<int64_t>(n_ % period_) * 2'000'000;  // 500 fps timeline
+        out.format = PixelFormat::Mono8;
+        out.image.create(120, 160, CV_8UC1);
+        out.image.setTo(static_cast<double>(n_ % 256));
+        ++n_;
+        return true;
+    }
+    void close() override {}
+    [[nodiscard]] double nominalFps() const override { return 500.0; }
+    [[nodiscard]] cv::Size resolution() const override { return {160, 120}; }
+    [[nodiscard]] PixelFormat format() const override { return PixelFormat::Mono8; }
+    [[nodiscard]] bool isLive() const override { return true; }
+    [[nodiscard]] std::string describe() const override { return "restarting"; }
+
+private:
+    int total_;
+    int period_;
+    int n_ = 0;
+};
+}  // namespace
+
+TEST(Pipeline, TimestampRestartsDoNotExhaustFramePool) {
+    // Restarts every 0.2 s of timeline, shorter than the 0.3 s catch-up window: frames
+    // from before a restart must be released, or the pool runs dry and everything drops.
+    RestartingLiveSource source(1000, 100);
+    PipelineConfig pc;
+    pc.drop_when_full = true;
+    Pipeline pipeline(source, nullptr, pc);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    const PipelineStats st = pipeline.stats();
+    EXPECT_EQ(st.captured, 1000u);
+    EXPECT_EQ(st.dropped_no_buffer, 0u) << st.report();
+    EXPECT_EQ(st.processed + st.dropped, 1000u);
+}
+
 TEST(Pipeline, StopIsPromptAndSafe) {
     SynthScene s = movingApple(1000);  // endless
     SyntheticSource source(s);
