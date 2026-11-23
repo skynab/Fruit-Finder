@@ -198,7 +198,7 @@ differs.
 | OS | Compiler | Preset | Camera backend (OpenCV) | GUI backend |
 |---|---|---|---|---|
 | Windows 10/11 x64 | MSVC (VS 2022/2026) | `msvc-*` | Media Foundation / DirectShow | Win32 |
-| Linux x64 (Ubuntu 22.04+) | GCC 12+ or Clang 15+ | `linux-*` | V4L2 | GTK 3 |
+| Linux x64 (Ubuntu 24.04+) | GCC 12+ or Clang 15+ | `linux-*` (distro packages, no vcpkg) | V4L2 | GTK 3 |
 | macOS 13+ (Apple Silicon and Intel) | Apple Clang (Xcode 15+) | `macos-*` | AVFoundation | Cocoa |
 
 Found on this machine: **Visual Studio Community 2026** (v18). CMake and Ninja are not on
@@ -227,7 +227,7 @@ folder in VS / VS Code with the CMake Tools extension.
 | Tests | GoogleTest | |
 | DNN runtime (Phase 4+) | OpenCV DNN first (CPU on every OS); ONNX Runtime later | ORT acceleration per OS: CUDA/TensorRT (Windows, Linux with NVIDIA GPU), DirectML (Windows), CoreML (macOS). No CUDA on macOS |
 | Camera SDK (Phase 6) | OptiTrack Camera SDK (Windows x64 only) | Point CMake at it with `OPTITRACK_CAMERASDK_DIR` |
-| Linux system packages | build tools + GTK build deps for vcpkg | e.g. `build-essential pkg-config autoconf automake libtool bison python3-jinja2` and X11/GL dev packages; exact list goes in the README once CI confirms it |
+| Linux dependencies | apt: `libopencv-dev libgtest-dev ninja-build` | Building OpenCV's GTK backend through vcpkg on Linux means building GTK from source, which is slow and fragile, so Linux uses distro packages (OpenCV 4.6 on Ubuntu 24.04). Code must therefore stick to OpenCV APIs available since 4.6. vcpkg on Linux stays possible later (the `gtk`/`v4l` features are already in `vcpkg.json`) |
 | Training (Phase 4) | Python, separate venv in `training/` | Python 3.14 is installed; ML packages may lag new Python versions, so use 3.11/3.12 for training |
 
 ---
@@ -244,8 +244,9 @@ Each phase ends with something runnable and a clear "done" check.
 - `fruitfinder` app opens the default webcam and shows frames with an FPS counter.
 - Presets for Windows, Linux and macOS; per-OS OpenCV features in `vcpkg.json`.
 - **GitHub Actions CI** (`windows-latest`, `ubuntu-latest`, `macos-latest`): configure,
-  build, run tests in headless mode. Cache vcpkg's binary output so OpenCV is not rebuilt
-  on every run (the first build takes ~45 min per OS).
+  build with warnings as errors, run tests and an app smoke test, all headless. vcpkg
+  builds use release-only triplets (`x64-windows-release`, `arm64-osx-release`) and a
+  cached binary store, so OpenCV is built once (~45 min) and restored afterwards.
 
 **Done when:** `cmake --preset <os>-release && cmake --build --preset <os>-release` works
 from a clean clone on all three OSes, the webcam window opens, `ctest` passes, and CI is
@@ -490,6 +491,6 @@ replays identically on all three OSes.
 1. ~~Phase 0 skeleton: CMake + vcpkg manifest + webcam viewer + tests~~ (done on
    Windows; Linux/macOS presets and vcpkg features in place but not yet built).
 2. Phase 0 CI: GitHub Actions on Windows/Linux/macOS — the first real check of the
-   Linux and macOS builds.
+   Linux and macOS builds. Workflow written; waiting on the first run.
 3. Phase 1 core types, sources (including Synthetic and Replay), and recorder.
 4. Phase 2 COCO detector for a quick banana/apple/orange demo.

@@ -12,6 +12,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FRUIT_BUILD_TESTS "Build unit tests" ON)
 option(FRUIT_WITH_OPTITRACK "Build the OptiTrack Camera SDK frame source (Phase 6)" OFF)
+option(FRUIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (used by CI)" OFF)
 
 # ---------------------------------------------------------------------------
 # Dependencies (provided by vcpkg in manifest mode, see vcpkg.json)
@@ -36,8 +37,14 @@ add_library(fruitfinder_options INTERFACE)
 if(MSVC)
     target_compile_options(fruitfinder_options INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
     target_compile_definitions(fruitfinder_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(FRUIT_WARNINGS_AS_ERRORS)
+        target_compile_options(fruitfinder_options INTERFACE /WX)
+    endif()
 else()
     target_compile_options(fruitfinder_options INTERFACE -Wall -Wextra -Wpedantic)
+    if(FRUIT_WARNINGS_AS_ERRORS)
+        target_compile_options(fruitfinder_options INTERFACE -Werror)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

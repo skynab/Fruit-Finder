@@ -13,15 +13,17 @@ See [PLAN.md](PLAN.md) for the architecture and phased roadmap.
 Windows, Linux and macOS. Live OptiTrack capture (later phase) is Windows-only because the
 Camera SDK is; everything else is cross-platform.
 
-| OS | Presets | Status |
+| OS | Presets | Dependencies from |
 |---|---|---|
-| Windows 10/11 x64 | `msvc-debug`, `msvc-release` | Built and tested |
-| Linux (Ubuntu 22.04+) | `linux-debug`, `linux-release` | Presets in place, not yet built |
-| macOS 13+ | `macos-debug`, `macos-release` | Presets in place, not yet built |
+| Windows 10/11 x64 | `msvc-debug`, `msvc-release` | vcpkg ([vcpkg.json](vcpkg.json)) |
+| Linux (Ubuntu 24.04+) | `linux-debug`, `linux-release` | distro packages (apt) |
+| macOS 13+ | `macos-debug`, `macos-release` | vcpkg ([vcpkg.json](vcpkg.json)) |
 
-No separate OpenCV install is needed: vcpkg builds it from [vcpkg.json](vcpkg.json) on the
-first configure. That first build is slow (about 50 minutes on the development machine);
-later builds reuse vcpkg's binary cache.
+[CI](.github/workflows/ci.yml) builds and tests all three on every push.
+
+With vcpkg, no separate OpenCV install is needed: it is built on the first configure.
+That first build is slow (about 50 minutes on the development machine); later builds
+reuse vcpkg's binary cache.
 
 ## Build — Windows
 
@@ -40,23 +42,33 @@ ctest --preset msvc-release
 Use `msvc-debug` for a debug build. Build output goes to `build/<preset>/`. Visual Studio
 and VS Code (with the CMake Tools extension) can also open the folder and use the presets.
 
-## Build — Linux / macOS
+## Build — Linux
 
-Requires CMake ≥ 3.25, Ninja, a C++20 compiler (GCC 12+ / Clang 15+ on Linux, Xcode 15+
-command line tools on macOS) and a vcpkg checkout:
+Uses the distribution's OpenCV and GoogleTest packages (no vcpkg). Requires CMake ≥ 3.25
+and GCC 12+ or Clang 15+. On Ubuntu/Debian:
 
 ```sh
-git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
-export VCPKG_ROOT=~/vcpkg
-cmake --preset linux-release      # or macos-release
+sudo apt install build-essential cmake ninja-build libopencv-dev libgtest-dev
+cmake --preset linux-release
 cmake --build --preset linux-release
 ctest --preset linux-release
 ```
 
-On Linux, vcpkg's GTK build also needs some system packages (compilers, `pkg-config`,
-autotools, X11/OpenGL headers). The exact list will be added here once CI confirms it.
-On macOS, allow your terminal to use the camera (System Settings → Privacy & Security →
-Camera) before running the viewer.
+## Build — macOS
+
+Requires Xcode 15+ command line tools, CMake ≥ 3.25, Ninja and a vcpkg checkout:
+
+```sh
+brew install cmake ninja pkg-config
+git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
+export VCPKG_ROOT=~/vcpkg
+cmake --preset macos-release
+cmake --build --preset macos-release
+ctest --preset macos-release
+```
+
+Allow your terminal to use the camera (System Settings → Privacy & Security → Camera)
+before running the viewer.
 
 ## Run
 

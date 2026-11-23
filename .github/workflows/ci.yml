@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (MSVC)
+            os: windows-latest
+            preset: msvc-release
+            vcpkg: true
+            triplet: x64-windows-release
+          - name: Linux (GCC, system packages)
+            os: ubuntu-latest
+            preset: linux-release
+            vcpkg: false
+            triplet: ""
+          - name: macOS (Apple Clang, arm64)
+            os: macos-latest
+            preset: macos-release
+            vcpkg: true
+            triplet: arm64-osx-release
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # ---------------------------------------------------------------- toolchains
+      - name: Install packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libopencv-dev libgtest-dev
+
+      - name: Install packages (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install ninja pkg-config
+
+      - name: Set up MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+            -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+          if (-not $vs) { throw "Visual Studio with C++ tools not found" }
+          Write-Host "Using Visual Studio at $vs"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+
+      - name: Ensure Ninja (Windows)
+        if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+
+      # ---------------------------------------------------------------- vcpkg
+      - name: Set up vcpkg
+        if: matrix.vcpkg
+        run: |
+          temp="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            temp="$(cygpath -m "$RUNNER_TEMP")"   # D:\a\_temp -> D:/a/_temp
+          fi
+          git clone --quiet https://github.com/microsoft/vcpkg "$temp/vcpkg"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$temp/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          else
+            "$temp/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          mkdir -p "$temp/vcpkg-cache"
+          echo "VCPKG_ROOT=$temp/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$temp/vcpkg-cache,readwrite" >> "$GITHUB_ENV"
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        if: matrix.vcpkg
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.triplet }}-
+
+      # ---------------------------------------------------------------- build
+      - name: Configure
+        run: |
+          args=(-DFRUIT_WARNINGS_AS_ERRORS=ON)
+          if [ "${{ matrix.vcpkg }}" = "true" ]; then
+            args+=(-DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DVCPKG_HOST_TRIPLET=${{ matrix.triplet }})
+          fi
+          cmake --preset ${{ matrix.preset }} "${args[@]}"
+
+      - name: Save vcpkg binary cache
+        if: always() && matrix.vcpkg && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: Smoke test (app starts and links)
+        run: ./build/${{ matrix.preset }}/fruitfinder --help
+
+      # ---------------------------------------------------------------- diagnostics
+      - name: Upload vcpkg logs on failure
+        if: failure() && matrix.vcpkg
+        uses: actions/upload-artifact@v7
+        with:
+          name: vcpkg-logs-${{ matrix.triplet }}
+          path: |
+            ${{ runner.temp }}/vcpkg/buildtrees/**/*.log
+            build/${{ matrix.preset }}/vcpkg-manifest-install.log
+          if-no-files-found: ignore
+          retention-days: 7

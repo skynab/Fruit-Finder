@@ -6,13 +6,18 @@
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "vcpkg",
+      "hidden": true,
+      "inherits": "base",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
     },
     {
       "name": "windows-base",
       "hidden": true,
-      "inherits": "base",
+      "inherits": "vcpkg",
       "architecture": { "value": "x64", "strategy": "external" },
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "cl",
@@ -24,12 +29,13 @@
       "name": "linux-base",
       "hidden": true,
       "inherits": "base",
+      "description": "Uses the distro's OpenCV and GoogleTest packages (no vcpkg).",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     },
     {
       "name": "macos-base",
       "hidden": true,
-      "inherits": "base",
+      "inherits": "vcpkg",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     },
 
