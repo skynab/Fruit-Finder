@@ -42,6 +42,9 @@ struct AppConfig {
     // Tracking
     bool track = false;            ///< run the multi-object tracker on the detections
     std::string tracks_csv;        ///< write confirmed tracks per frame to this CSV
+    std::string tracks_json;       ///< write confirmed tracks per frame as JSON Lines
+    std::string udp;               ///< stream tracks to HOST:PORT over UDP
+    std::string udp_format = "binary";  ///< binary (compact) or json
 
     // High-rate pipeline
     bool async = false;            ///< threaded pipeline: detector on its own thread

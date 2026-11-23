@@ -73,6 +73,7 @@ add_library(fruitfinder_core
     src/core/pacer.cpp
     src/io/recording.cpp
     src/platform/thread_util.cpp
+    src/platform/udp_socket.cpp
     src/sources/opencv_sources.cpp
     $<IF:$<BOOL:${FRUIT_WITH_OPTITRACK}>,src/sources/optitrack/optitrack_source.cpp,src/sources/optitrack/optitrack_stub.cpp>
     src/sources/preloaded_source.cpp
@@ -85,6 +86,9 @@ target_include_directories(fruitfinder_core PUBLIC
 target_link_libraries(fruitfinder_core
     PUBLIC opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio Threads::Threads
     PRIVATE fruitfinder_options)
+if(WIN32)
+    target_link_libraries(fruitfinder_core PRIVATE ws2_32)
+endif()
 if(FRUIT_WITH_OPTITRACK)
     # The SDK header is third-party code: include it as a system header so our warning
     # flags (and warnings-as-errors) do not apply to it.
@@ -131,6 +135,15 @@ target_link_libraries(fruitfinder_pipeline
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
+# Track output (CSV / JSON Lines files, UDP stream)
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_output
+    src/output/track_output.cpp)
+target_link_libraries(fruitfinder_output
+    PUBLIC fruitfinder_tracking
+    PRIVATE fruitfinder_options)
+
+# ---------------------------------------------------------------------------
 # Visualisation (HighGUI window, overlays)
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_viz
@@ -152,6 +165,7 @@ target_link_libraries(fruitfinder PRIVATE
     fruitfinder_detection
     fruitfinder_tracking
     fruitfinder_pipeline
+    fruitfinder_output
     fruitfinder_viz
     fruitfinder_options)
 
@@ -162,6 +176,15 @@ add_executable(fruitfinder_dataset
     src/tools/make_dataset.cpp)
 target_link_libraries(fruitfinder_dataset PRIVATE
     fruitfinder_detection
+    fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# Track stream receiver (prints what `fruitfinder --udp=...` sends)
+# ---------------------------------------------------------------------------
+add_executable(fruitfinder_listen
+    src/tools/listen_tracks.cpp)
+target_link_libraries(fruitfinder_listen PRIVATE
+    fruitfinder_output
     fruitfinder_options)
 
 # ---------------------------------------------------------------------------

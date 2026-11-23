@@ -29,6 +29,8 @@
 #include "fruitfinder/tracking/track_eval.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
 #include "fruitfinder/io/recording.hpp"
+#include "fruitfinder/output/track_output.hpp"
+#include "fruitfinder/platform/udp_socket.hpp"
 #include "fruitfinder/sources/preloaded_source.hpp"
 #include "fruitfinder/sources/source_factory.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
@@ -64,6 +66,9 @@ constexpr const char* kKeys =
     "{oracle_fp      |  | --detector=oracle: false positives per frame}"
     "{track t        |  | track detections over time (needs a detector)}"
     "{tracks_csv     |  | write confirmed tracks per frame to this CSV}"
+    "{tracks_json    |  | write confirmed tracks per frame to this file as JSON Lines}"
+    "{udp            |  | stream tracks over UDP to HOST:PORT (e.g. 127.0.0.1:9870)}"
+    "{udp_format     |  | binary (compact, default) or json}"
     "{oracle_latency |  | --detector=oracle: simulated inference time in ms}"
     "{async a        |  | threaded high-rate pipeline: detector on its own thread, template refinement every frame}"
     "{detect_hz      |  | --async: cap on detector rate (default: as fast as it can)}"
@@ -98,6 +103,9 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("oracle_fp")) c.oracle_fp = a.get<double>("oracle_fp");
     if (a.has("track")) c.track = true;
     if (a.has("tracks_csv")) c.tracks_csv = a.get<std::string>("tracks_csv");
+    if (a.has("tracks_json")) c.tracks_json = a.get<std::string>("tracks_json");
+    if (a.has("udp")) c.udp = a.get<std::string>("udp");
+    if (a.has("udp_format")) c.udp_format = a.get<std::string>("udp_format");
     if (a.has("oracle_latency")) c.oracle_latency_ms = a.get<double>("oracle_latency");
     if (a.has("async")) c.async = true;
     if (a.has("detect_hz")) c.detect_hz = a.get<double>("detect_hz");
@@ -234,14 +242,46 @@ int main(int argc, char** argv) {
     TrackingEvaluator track_eval;
     double track_ms = 0.0;
     std::unordered_map<uint32_t, std::deque<cv::Point2f>> trails;
-    std::ofstream tracks_out;
+
+    // ---------------------------------------------------------------- track output
+    TrackOutputs outputs;
     if (!cfg.tracks_csv.empty()) {
-        tracks_out.open(cfg.tracks_csv, std::ios::out | std::ios::trunc);
-        if (!tracks_out) {
-            logError("Could not write " + cfg.tracks_csv);
+        auto sink = std::make_unique<CsvTrackSink>();
+        if (!sink->open(cfg.tracks_csv)) {
             return 1;
         }
-        tracks_out << "frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n";
+        outputs.add(std::move(sink));
+    }
+    if (!cfg.tracks_json.empty()) {
+        auto sink = std::make_unique<JsonLinesTrackSink>();
+        if (!sink->open(cfg.tracks_json)) {
+            return 1;
+        }
+        outputs.add(std::move(sink));
+    }
+    if (!cfg.udp.empty()) {
+        const auto dest = platform::parseHostPort(cfg.udp);
+        const auto format = parseUdpFormat(cfg.udp_format);
+        if (!dest || dest->host.empty()) {
+            logError("--udp must be HOST:PORT, e.g. 127.0.0.1:9870 (got '" + cfg.udp + "')");
+            return 2;
+        }
+        if (!format) {
+            logError("Unknown --udp_format '" + cfg.udp_format + "' (use binary or json)");
+            return 2;
+        }
+        auto sink = std::make_unique<UdpTrackSink>();
+        if (!sink->open(dest->host, dest->port, *format)) {
+            return 1;
+        }
+        outputs.add(std::move(sink));
+    }
+    if (!outputs.empty() && !cfg.track && !cfg.async) {
+        logError("Track output (--tracks_csv, --tracks_json, --udp) needs --track or --async");
+        return 2;
+    }
+    for (const auto& sink : outputs.sinks()) {
+        logInfo("Track output: " + sink->describe());
     }
 
     // ---------------------------------------------------------------- recording
@@ -292,7 +332,7 @@ int main(int argc, char** argv) {
         if (cfg.mono && source->format() != PixelFormat::Mono8) {
             logWarn("--mono is not applied in --async mode; use a Mono8 source");
         }
-        const int rc = runAsync(cfg, *source, synthetic, *detector, tracks_out,
+        const int rc = runAsync(cfg, *source, synthetic, *detector, outputs,
                                 recorder.isOpen() ? &recorder : nullptr);
         stopRecording();
         return rc;
@@ -411,24 +451,17 @@ int main(int argc, char** argv) {
                 trails = std::move(next);
 
                 const auto active = tracker.activeTracks();
-                if (tracks_out.is_open()) {
-                    for (const Track* t : active) {
-                        tracks_out << cv::format(
-                            "%llu,%lld,%u,%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f\n",
-                            static_cast<unsigned long long>(frame.id),
-                            static_cast<long long>(frame.t_ns), t->id, toString(t->cls),
-                            toString(t->state), t->box.x, t->box.y, t->box.width, t->box.height,
-                            t->velocity.x, t->velocity.y, t->confidence);
-                    }
+                if (!outputs.empty()) {
+                    outputs.write(makeTrackFrame(frame, tracker));
                 }
                 if (cfg.eval) {
                     const auto truth = trackingTruthFromSynthetic(
                         synthetic->groundTruthAt(nsToSeconds(frame.t_ns)), frame.image.size());
-                    std::vector<TrackOutput> outputs;
+                    std::vector<TrackOutput> eval_tracks;
                     for (const Track* t : active) {
-                        outputs.push_back({t->id, t->box});
+                        eval_tracks.push_back({t->id, t->box});
                     }
-                    track_eval.add(truth, outputs);
+                    track_eval.add(truth, eval_tracks);
                 }
             }
         }

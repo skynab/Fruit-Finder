@@ -143,14 +143,49 @@ described in [training/README.md](training/README.md).
 with manoeuvre detection for bounces and catches), Hungarian assignment with IoU and
 distance gating, ByteTrack-style use of low-confidence detections, and class voting.
 All timing settings are in seconds, so the tracker behaves the same at 30 and 500 fps.
-The viewer shows track ids, trails and velocity arrows; `--tracks_csv=FILE` writes
-`frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence` per frame. With `--eval`
-on a synthetic source it also prints MOTA, IDF1, ID switches and centre error.
+The viewer shows track ids, trails and velocity arrows (see *Track output* below for
+files and streaming). With `--eval` on a synthetic source it also prints MOTA, IDF1,
+ID switches and centre error.
 
 ```powershell
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/tracking_crossing.yaml --detector=classical --track
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=oracle --oracle_noise=1 --track --eval --headless --speed=0 --frames=1000
 ```
+
+### Track output (files and UDP)
+
+Confirmed tracks leave the program every frame through any combination of:
+
+| Option | Output |
+|---|---|
+| `--tracks_csv=FILE` | CSV, one row per track: `frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence` |
+| `--tracks_json=FILE` | JSON Lines, one object per frame |
+| `--udp=HOST:PORT` | UDP stream to another program (unicast, broadcast or multicast address; `[::1]:PORT` for IPv6) |
+| `--udp_format=binary\|json` | `binary` (default): compact little-endian packets; `json`: the same objects as `--tracks_json` |
+
+Boxes are in pixels (top-left origin), velocities in px/s, `t_ns` is the frame
+timestamp from the source. A JSON object looks like:
+
+```json
+{"frame":12,"t_ns":400000000,"width":1280,"height":1024,"tracks":[{"id":3,"class":"apple",
+ "state":"confirmed","x":100.25,"y":40.50,"w":30.00,"h":31.00,"vx":120.40,"vy":-3.10,"confidence":0.912}]}
+```
+
+The binary format (32-byte header plus 36 bytes per track, at most 1400 bytes per
+datagram, split over several when there are many tracks, with a sequence number for
+loss detection) is specified in
+[include/fruitfinder/output/track_output.hpp](include/fruitfinder/output/track_output.hpp).
+Every frame is sent, even with no tracks, so receivers also get a heartbeat. Two
+receivers are included, to check a stream or as a starting point for your own:
+
+```powershell
+.\build\msvc-release\fruitfinder_listen.exe --port=9870          # C++; --quiet for statistics only
+python tools/receive_tracks.py --port 9870                      # Python, standard library only
+.\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/fruit_mix.yaml --detector=classical --track --udp=127.0.0.1:9870
+```
+
+Measured: 500 fps with 5 tracks to a local receiver, 0 datagrams lost and no
+measurable change in pipeline latency.
 
 ### OptiTrack cameras
 
@@ -293,15 +328,16 @@ src/io/                recorder
 src/detection/         fruit classes, classical + DNN + oracle detectors, evaluation
 src/tracking/          Kalman filter, Hungarian assignment, template refinement, tracker, metrics
 src/pipeline/          threaded capture / tracking / detector pipeline
-src/platform/          per-OS thread priority and naming
+src/platform/          per-OS thread priority and naming, UDP socket
+src/output/            track output: CSV, JSON Lines, UDP (binary wire format)
 bench/                 micro-benchmarks and the high-rate tracking simulation
-src/tools/             fruitfinder_dataset (synthetic training-data generator)
+src/tools/             fruitfinder_dataset (synthetic training data), fruitfinder_listen (track stream receiver)
 training/              YOLOX training recipe, COCO merge script
 src/viz/               viewer window and overlays
 src/app/               the fruitfinder executable and its config
 config/                app config, fruit catalog, model configs, synthetic scenes
 models/                downloaded ONNX models (not in git)
-tools/                 helper scripts (model download, synthetic data generation)
+tools/                 helper scripts (model download, synthetic data, Python track receiver)
 data/                  generated synthetic datasets (not in git)
 tests/                 GoogleTest unit tests
 ```

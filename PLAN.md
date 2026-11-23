@@ -548,6 +548,18 @@ replays identically on all three OSes.
 - Runtime controls: change thresholds, toggle classes, start/stop recording from the
   viewer.
 
+**Status: track output done on Windows.**
+- `ITrackSink` with CSV, JSON Lines and UDP sinks, used by both sync and `--async`
+  modes (`--tracks_csv`, `--tracks_json`, `--udp=HOST:PORT`, `--udp_format`).
+- Portable UDP socket (Winsock / BSD sockets, IPv4 + IPv6, broadcast allowed) in
+  `platform/`, reusable for the Phase 6 network frame source.
+- Binary wire format v1 (little-endian, MTU-sized datagrams, sequence numbers, frame
+  heartbeat) with encoder/decoder, specified in `track_output.hpp`.
+- Receivers: `fruitfinder_listen` (C++) and `tools/receive_tracks.py` (Python stdlib).
+- Measured: 500 fps, 5 tracks, loopback: 0 datagrams lost, no measurable latency cost.
+- Not done: OSC, saved video with overlays, runtime controls. Output is in image pixels;
+  world units need camera calibration (Phase 7).
+
 ---
 
 ## 7. Testing strategy
@@ -619,3 +631,5 @@ replays identically on all three OSes.
    run it against the installed Camera SDK and a camera; then multi-camera sync.
 8. Phase 4: ~~data tooling~~ done; next: gather real images (Open Images + own footage),
    train on a GPU machine, export ONNX, measure per-class accuracy on real images.
+9. Phase 8: ~~track output (CSV, JSON Lines, UDP)~~ done; OSC / overlay video / runtime
+   controls if needed (depends on who consumes the output, open question 7).

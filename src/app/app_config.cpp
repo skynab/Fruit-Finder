@@ -60,6 +60,9 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "detect_hz", cfg.detect_hz);
         readInto(root, "preload", cfg.preload);
         readInto(root, "tracks_csv", cfg.tracks_csv);
+        readInto(root, "tracks_json", cfg.tracks_json);
+        readInto(root, "udp", cfg.udp);
+        readInto(root, "udp_format", cfg.udp_format);
         readInto(root, "mono", cfg.mono);
         readInto(root, "record", cfg.record);
         readInto(root, "record_dir", cfg.record_dir);

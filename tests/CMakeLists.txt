@@ -9,6 +9,7 @@ add_executable(fruitfinder_tests
     test_detection.cpp
     test_dnn.cpp
     test_fps_counter.cpp
+    test_output.cpp
     test_sources.cpp
     test_synthetic.cpp
     test_pipeline.cpp
@@ -18,6 +19,7 @@ target_link_libraries(fruitfinder_tests PRIVATE
     fruitfinder_detection
     fruitfinder_tracking
     fruitfinder_pipeline
+    fruitfinder_output
     fruitfinder_options
     GTest::gtest
     GTest::gtest_main)

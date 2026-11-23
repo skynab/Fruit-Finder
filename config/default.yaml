@@ -50,6 +50,12 @@ oracle_latency_ms: 0
 track: 0
 # tracks_csv: write confirmed tracks per frame to this CSV ("" = off)
 tracks_csv: ""
+# tracks_json: write confirmed tracks per frame as JSON Lines ("" = off)
+tracks_json: ""
+# udp: stream tracks to HOST:PORT, e.g. 127.0.0.1:9870 ("" = off)
+udp: ""
+# udp_format: binary (compact, documented in track_output.hpp) or json
+udp_format: binary
 
 # High-rate pipeline
 # async: 1 = threaded pipeline (capture / tracking with template refinement / detector thread)

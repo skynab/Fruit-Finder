@@ -21,7 +21,7 @@
 namespace fruitfinder {
 
 int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthetic,
-             IDetector& detector, std::ofstream& tracks_out, Recorder* recorder) {
+             IDetector& detector, TrackOutputs& outputs, Recorder* recorder) {
     PipelineConfig pc;
     pc.playback_speed = cfg.speed;
     pc.drop_when_full = source.isLive();  // files: lossless, so results are reproducible
@@ -30,7 +30,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
 
     Pipeline pipeline(source, &detector, pc);
 
-    // Evaluation and CSV run on the tracking thread; the evaluators are only touched there
+    // Evaluation and track output run on the tracking thread; the evaluators are only touched there
     // until the pipeline has finished.
     DetectionEvaluator det_eval;
     TrackingEvaluator track_eval;
@@ -46,15 +46,8 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
             recorder->write(f);  // copies and queues; the disk work is on its own thread
         }
         const auto active = tracker.activeTracks();
-        if (tracks_out.is_open()) {
-            for (const Track* t : active) {
-                tracks_out << cv::format("%llu,%lld,%u,%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f\n",
-                                         static_cast<unsigned long long>(f.id),
-                                         static_cast<long long>(f.t_ns), t->id, toString(t->cls),
-                                         toString(t->state), t->box.x, t->box.y, t->box.width,
-                                         t->box.height, t->velocity.x, t->velocity.y,
-                                         t->confidence);
-            }
+        if (!outputs.empty()) {
+            outputs.write(makeTrackFrame(f, tracker));
         }
         if (eval) {
             std::vector<TrackOutput> out;
