@@ -17,7 +17,7 @@ option(FRUIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (used by CI)"
 # ---------------------------------------------------------------------------
 # Dependencies (vcpkg manifest on Windows/macOS, distro packages on Linux)
 # ---------------------------------------------------------------------------
-find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
+find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui dnn)
 message(STATUS "OpenCV ${OpenCV_VERSION}")
 
 if(FRUIT_WITH_OPTITRACK AND NOT WIN32)
@@ -67,13 +67,27 @@ target_link_libraries(fruitfinder_core
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
+# Detection (fruit classes, classical + DNN detectors, evaluation)
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_detection
+    src/detection/classical_detector.cpp
+    src/detection/detection.cpp
+    src/detection/detector_factory.cpp
+    src/detection/dnn_detector.cpp
+    src/detection/eval.cpp
+    src/detection/fruit.cpp)
+target_link_libraries(fruitfinder_detection
+    PUBLIC fruitfinder_core opencv_dnn
+    PRIVATE fruitfinder_options)
+
+# ---------------------------------------------------------------------------
 # Visualisation (HighGUI window, overlays)
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_viz
     src/viz/overlay.cpp
     src/viz/viewer.cpp)
 target_link_libraries(fruitfinder_viz
-    PUBLIC fruitfinder_core opencv_highgui
+    PUBLIC fruitfinder_core fruitfinder_detection opencv_highgui
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
@@ -84,6 +98,7 @@ add_executable(fruitfinder
     src/app/app_config.cpp)
 target_link_libraries(fruitfinder PRIVATE
     fruitfinder_core
+    fruitfinder_detection
     fruitfinder_viz
     fruitfinder_options)
 

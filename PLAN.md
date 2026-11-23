@@ -304,6 +304,22 @@ Two quick detectors behind `IDetector`, both meant as starting points:
 **Done when:** live webcam view shows labeled boxes for bananas/apples/oranges; detector
 timing is printed per frame.
 
+**Status: implemented on Windows; real-fruit check pending.** Classical detector, YOLOX
+DNN detector (OpenCV DNN, Apache-2.0 models), detector factory, `--eval` against
+synthetic ground truth, overlays and timing are in. Not yet verified: the DNN on real
+fruit in front of the webcam (none was in view during testing). Findings:
+- Synthetic `fruit_mix`, 300 frames: classical precision 0.84 / recall 0.66 overall.
+  Orange, grape, blueberry ≥ 0.96 recall; strawberries all reported as apples (expected
+  limit of colour rules); occluded watermelon recall 0.57.
+- COCO YOLOX barely recognises the cartoon synthetic fruit (recall < 0.1 except orange
+  0.32), though every detection it does make is correct with IoU ≈ 0.91. DNN accuracy
+  must be judged on real images; synthetic scenes test the plumbing.
+- Speed on the dev PC (i7-7700, 4 cores, AVX2, no discrete GPU): classical ≈ 10 ms
+  (960×540), YOLOX-Nano 416 ≈ 35–40 ms, YOLOX-S 640 ≈ 220 ms per frame. OpenCV already
+  uses all 4 threads; faster inference needs ONNX Runtime and/or a GPU.
+- OpenCV's YAML reader keeps text after `#` on a value line as part of the value; all
+  shipped YAML keeps comments on their own lines (tests load every shipped file).
+
 ### Phase 3 — Tracking v1 (correct, not yet fast)
 - **Kalman filter** per track: state `[x, y, vx, vy, w, h]` (constant velocity first;
   try constant acceleration for thrown fruit). Process noise scales with real `dt`.
@@ -338,9 +354,10 @@ webcam tracking of a few fruit is stable.
     help a lot.
 - **Training** (Python, `training/`): train a small, fast detector (YOLO-family nano/small
   size or similar), export to ONNX with a fixed input size.
-  - **License check:** Ultralytics YOLO is AGPL-3.0. If that is a problem for how this
-    project will be shared or used, pick an Apache-licensed alternative (YOLOX, RT-DETR
-    implementations, NanoDet).
+  - **License rule (decided):** the product is commercial, so training code and weights
+    must be permissive. Ultralytics YOLO (AGPL-3.0) is excluded. Candidates to evaluate,
+    licenses to re-check at the time: YOLOX (Apache-2.0, already integrated), RT-DETR
+    (lyuwenyu, Apache-2.0), NanoDet (Apache-2.0). See [THIRD_PARTY.md](THIRD_PARTY.md).
 - **Grayscale variant:** train a second model (or one model) on grayscale images with
   augmentations that mimic NIR imagery (contrast/gamma changes, no hue cues), for the
   OptiTrack path.
@@ -471,7 +488,8 @@ replays identically on all three OSes.
 | Motion blur at short exposure | Bad detection on fast fruit | Lighting, IR LEDs, exposure tuning, blur augmentation in training |
 | Clusters and occlusion (grapes, piles) | Merged/split tracks | Decide "cluster" vs "single" classes up front; ByteTrack low-score pass |
 | Camera SDK specifics (version, licensing, Windows-only) | Integration delays | Keep it behind `IFrameSource`; develop everything else on replay data |
-| Model license (AGPL) | Distribution limits | Choose license-compatible model before training |
+| Non-permissive licenses (e.g. AGPL models) | Blocks commercial distribution | Permissive-only rule; inventory in THIRD_PARTY.md; Ultralytics excluded |
+| Slow CPU inference (YOLOX-S ≈ 220 ms on dev PC) | Detector rate far below camera rate | Async detector (Phase 5), smaller models, ONNX Runtime, GPU |
 | Camera SDK is Windows-only | No live OptiTrack capture on Linux/macOS | Recordings + `NetworkSource` from a Windows capture PC (Phase 6) |
 | Platform drift (code works on one OS only) | Late surprises | 3-OS CI from Phase 0; portability rules in §5 |
 | No NVIDIA GPU path on macOS | Slower detector on Mac | CoreML via ONNX Runtime; async detector design tolerates a slower detector |
@@ -488,7 +506,8 @@ replays identically on all three OSes.
    someone's hands? Background, lighting, distance from camera, how many fruit at once?
 4. **What frame rate is actually needed** (240? 500? 1000?) and how much latency is
    acceptable?
-5. **GPU available?** (Model and VRAM — decides OpenCV DNN CPU vs CUDA/TensorRT.)
+5. **GPU available on the target machine?** (Model and VRAM — decides OpenCV DNN CPU vs
+   CUDA/TensorRT.) The dev PC has none (Intel HD 630 only).
 6. **Clusters:** should a bunch of grapes be one object or each grape tracked?
 7. **Who consumes the output** (another program, a robot, logging for analysis)?
 8. **Final fruit list** — anything beyond the ones above (mango, kiwi, peach, cherry…)?
@@ -508,4 +527,6 @@ replays identically on all three OSes.
    Linux and macOS builds. Workflow written; waiting on the first run.
 3. ~~Phase 1 core types, sources (including Synthetic and Replay), and recorder~~ (done
    on Windows).
-4. Phase 2 COCO detector for a quick banana/apple/orange demo.
+4. ~~Phase 2 COCO detector for a quick banana/apple/orange demo~~ (done on Windows;
+   check with real fruit in front of the webcam).
+5. Phase 3 tracking v1.

@@ -44,6 +44,9 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "images_fps", cfg.images_fps);
         readInto(root, "speed", cfg.speed);
         readInto(root, "loop", cfg.loop);
+        readInto(root, "detector", cfg.detector);
+        readInto(root, "catalog", cfg.catalog);
+        readInto(root, "eval", cfg.eval);
         readInto(root, "mono", cfg.mono);
         readInto(root, "record", cfg.record);
         readInto(root, "record_dir", cfg.record_dir);

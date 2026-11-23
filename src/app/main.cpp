@@ -19,6 +19,8 @@
 #include "fruitfinder/core/frame.hpp"
 #include "fruitfinder/core/log.hpp"
 #include "fruitfinder/core/pacer.hpp"
+#include "fruitfinder/detection/detector_factory.hpp"
+#include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/io/recording.hpp"
 #include "fruitfinder/sources/source_factory.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
@@ -42,12 +44,16 @@ constexpr const char* kKeys =
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
+    "{detector d     |  | none, classical, dnn:MODEL.yaml or MODEL.onnx (default none)}"
+    "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
+    "{eval           |  | synthetic sources: score detections against ground truth}"
     "{mono           |  | convert frames to 8-bit grayscale, like OptiTrack cameras}"
     "{record         |  | record every frame into this folder}"
     "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
     "{ground_truth   |  | synthetic sources: write ground truth CSV to this file}"
     "{frames n       |  | stop after this many frames}"
-    "{headless       |  | run without a window}";
+    "{headless       |  | run without a window}"
+    "{build_info     |  | print OpenCV build information (threading, SIMD, backends) and exit}";
 
 void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("source")) c.source = a.get<std::string>("source");
@@ -58,6 +64,9 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("images_fps")) c.images_fps = a.get<double>("images_fps");
     if (a.has("speed")) c.speed = a.get<double>("speed");
     if (a.has("loop")) c.loop = true;
+    if (a.has("detector")) c.detector = a.get<std::string>("detector");
+    if (a.has("catalog")) c.catalog = a.get<std::string>("catalog");
+    if (a.has("eval")) c.eval = true;
     if (a.has("mono")) c.mono = true;
     if (a.has("record")) c.record = a.get<std::string>("record");
     if (a.has("record_dir")) c.record_dir = a.get<std::string>("record_dir");
@@ -76,6 +85,11 @@ int main(int argc, char** argv) {
     if (args.has("help")) {
         args.printMessage();
         std::printf("\n%s", viewerHelpText());
+        return 0;
+    }
+    if (args.has("build_info")) {
+        std::printf("%s\nThreads used by OpenCV: %d\n", cv::getBuildInformation().c_str(),
+                    cv::getNumThreads());
         return 0;
     }
 
@@ -121,6 +135,32 @@ int main(int argc, char** argv) {
                                         static_cast<long long>(source->frameCount()))
                                  .c_str()
                            : ""));
+
+    // ---------------------------------------------------------------- detection
+    FruitCatalog catalog = defaultFruitCatalog();
+    if (!cfg.catalog.empty()) {
+        auto loaded = loadFruitCatalog(cfg.catalog);
+        if (!loaded) {
+            return 2;
+        }
+        catalog = std::move(*loaded);
+    }
+    bool detector_ok = true;
+    DetectorPtr detector = makeDetector(cfg.detector, catalog, detector_ok);
+    if (!detector_ok) {
+        return 2;
+    }
+    if (detector) {
+        logInfo("Detector: " + detector->name());
+    }
+    if (cfg.eval && (!detector || !synthetic)) {
+        logWarn("--eval needs a synthetic source and a detector; ignoring it");
+        cfg.eval = false;
+    }
+    DetectionEvaluator evaluator;
+    std::vector<Detection> detections;
+    double detect_ms = 0.0;        // smoothed detector time
+    bool format_warned = false;
 
     // ---------------------------------------------------------------- recording
     Recorder recorder;
@@ -224,14 +264,34 @@ int main(int argc, char** argv) {
             if (recorder.isOpen()) {
                 recorder.write(frame);
             }
+            if (detector) {
+                if (!detector->supports(frame.format) && !format_warned) {
+                    logWarn(detector->name() + " does not support " + toString(frame.format) +
+                            " frames; it will find nothing");
+                    format_warned = true;
+                }
+                const int64_t t0 = nowNs();
+                detections = detector->detect(frame);
+                const double ms = nsToSeconds(nowNs() - t0) * 1e3;
+                detect_ms = detect_ms == 0.0 ? ms : 0.9 * detect_ms + 0.1 * ms;
+                if (cfg.eval) {
+                    evaluator.add(detections, truthFromSynthetic(synthetic->groundTruth(),
+                                                                 frame.image.size()));
+                }
+            }
         }
 
         if (!viewer) {
             const int64_t now = nowNs();
             if (now - last_print_ns >= secondsToNs(1.0)) {
-                logInfo(cv::format("frame %llu  t=%.3f s  processing %.1f fps  source %.1f fps",
-                                   static_cast<unsigned long long>(frame.id),
-                                   nsToSeconds(frame.t_ns), shown_fps.fps(), source_fps.fps()));
+                std::string msg =
+                    cv::format("frame %llu  t=%.3f s  processing %.1f fps  source %.1f fps",
+                               static_cast<unsigned long long>(frame.id),
+                               nsToSeconds(frame.t_ns), shown_fps.fps(), source_fps.fps());
+                if (detector) {
+                    msg += cv::format("  detect %.1f ms, %zu fruit", detect_ms, detections.size());
+                }
+                logInfo(msg);
                 last_print_ns = now;
             }
         } else {
@@ -242,6 +302,9 @@ int main(int argc, char** argv) {
             }
             if (synthetic && show_truth) {
                 drawGroundTruth(view, synthetic->groundTruth());
+            }
+            if (detector) {
+                drawDetections(view, detections);
             }
             if (overlay) {
                 std::vector<std::string> lines;
@@ -255,6 +318,10 @@ int main(int argc, char** argv) {
                 lines.push_back(pos + cv::format("   t = %.3f s", nsToSeconds(frame.t_ns)));
                 lines.push_back(cv::format("source %.1f fps   shown %.1f fps", source_fps.fps(),
                                            shown_fps.fps()));
+                if (detector) {
+                    lines.push_back(cv::format("%s: %.1f ms, %zu fruit", detector->name().c_str(),
+                                               detect_ms, detections.size()));
+                }
                 std::string state = paused ? "PAUSED" : "playing";
                 if (!live) {
                     state += pacer.speed() > 0 ? cv::format("  %.2gx", pacer.speed())
@@ -338,5 +405,11 @@ int main(int argc, char** argv) {
     const double elapsed = nsToSeconds(nowNs() - first_wall_ns);
     logInfo(cv::format("Processed %lld frames in %.2f s (%.1f fps)", frames_read, elapsed,
                        elapsed > 0 ? static_cast<double>(frames_read) / elapsed : 0.0));
+    if (detector) {
+        logInfo(cv::format("Average detector time: %.1f ms per frame", detect_ms));
+    }
+    if (cfg.eval) {
+        logInfo(evaluator.report());
+    }
     return 0;
 }

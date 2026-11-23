@@ -6,7 +6,7 @@ first and designed to scale to high-frame-rate tracking with OptiTrack's Camera 
 
 See [PLAN.md](PLAN.md) for the architecture and phased roadmap.
 
-**Status:** Phase 1 — frame sources (webcam, video, images, replay, synthetic), viewer, recording.
+**Status:** Phase 2 — frame sources, viewer, recording, and first fruit detectors (classical colour/shape and YOLOX).
 
 ## Platforms
 
@@ -93,6 +93,33 @@ On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`). Run wi
 A bare path or number is guessed (number = webcam, folder with `recording.yaml` = replay,
 other folder = images, `.yaml` = synthetic scene, other file = video).
 
+### Detectors (`--detector=`)
+
+| Value | What it is |
+|---|---|
+| `none` (default) | no detection |
+| `classical` | colour + shape rules from the fruit catalog ([config/fruit_catalog.yaml](config/fruit_catalog.yaml), override with `--catalog=`). Colour frames only. Finds apple, orange, lemon, banana, grape, blueberry, watermelon on plain backgrounds; strawberries are reported as apples. |
+| `dnn:config/models/yolox_s_coco.yaml` | YOLOX-S (COCO): banana, apple, orange. Accurate, ~220 ms/frame on a 4-core CPU |
+| `dnn:config/models/yolox_nano_coco.yaml` | YOLOX-Nano (COCO): same classes, ~35 ms/frame, less accurate |
+| `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
+
+The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
+
+```powershell
+cmake -P tools/download_models.cmake
+```
+
+With a synthetic source, `--eval` prints per-class precision/recall against the ground
+truth when the run ends, e.g.:
+
+```powershell
+.\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/fruit_mix.yaml --detector=classical --eval --headless --speed=0 --frames=300
+```
+
+`--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
+
+All third-party components must be permissively licensed; see [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ### Other options
 
 | Option | Meaning |
@@ -150,8 +177,11 @@ include/fruitfinder/   public headers (core, sources, io, viz)
 src/core/              frame type, clock, FPS counter, pacer, logging
 src/sources/           webcam, video, image folder, replay, synthetic sources
 src/io/                recorder
+src/detection/         fruit classes, classical + DNN detectors, evaluation
 src/viz/               viewer window and overlays
 src/app/               the fruitfinder executable and its config
-config/                example app config and synthetic scenes
+config/                app config, fruit catalog, model configs, synthetic scenes
+models/                downloaded ONNX models (not in git)
+tools/                 helper scripts (model download)
 tests/                 GoogleTest unit tests
 ```

@@ -5,6 +5,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "fruitfinder/detection/detection.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
 
 namespace fruitfinder {
@@ -17,5 +18,8 @@ void drawInfoPanel(cv::Mat& bgr, const std::vector<std::string>& lines);
 
 /// Boxes, centres and labels for synthetic ground truth.
 void drawGroundTruth(cv::Mat& bgr, const std::vector<GroundTruth>& truth);
+
+/// Thick class-coloured boxes with "class score" labels.
+void drawDetections(cv::Mat& bgr, const std::vector<Detection>& dets);
 
 }  // namespace fruitfinder

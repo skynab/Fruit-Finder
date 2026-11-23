@@ -56,4 +56,22 @@ void drawGroundTruth(cv::Mat& bgr, const std::vector<GroundTruth>& truth) {
     }
 }
 
+void drawDetections(cv::Mat& bgr, const std::vector<Detection>& dets) {
+    constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
+    constexpr double kScale = 0.5;
+    for (const auto& d : dets) {
+        const cv::Scalar c = fruitColor(d.cls);
+        const cv::Rect r(d.box);
+        cv::rectangle(bgr, r, c, 2, cv::LINE_AA);
+        const std::string label = cv::format("%s %.2f", toString(d.cls), d.score);
+        int baseline = 0;
+        const cv::Size ts = cv::getTextSize(label, kFont, kScale, 1, &baseline);
+        const cv::Point org(r.x, std::max(ts.height + 4, r.y + r.height + ts.height + 4));
+        cv::rectangle(bgr, cv::Rect(org.x - 1, org.y - ts.height - 3, ts.width + 4, ts.height + 6),
+                      c, cv::FILLED);
+        cv::putText(bgr, label, {org.x + 1, org.y}, kFont, kScale, cv::Scalar(0, 0, 0), 1,
+                    cv::LINE_AA);
+    }
+}
+
 }  // namespace fruitfinder

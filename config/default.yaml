@@ -2,6 +2,8 @@
 ---
 # Fruit-Finder app settings. Load with:  fruitfinder --config=config/default.yaml
 # Every key is optional; command-line options override values set here.
+# Note: OpenCV's YAML reader does not support comments after a value, so keep every
+# comment on its own line.
 
 # Where frames come from:
 #   webcam:N | video:PATH | images:DIR | replay:DIR | synthetic | synthetic:SCENE.yaml
@@ -14,14 +16,31 @@ height: 0
 camera_fps: 0
 
 # File-like sources (video, images, replay, synthetic)
-images_fps: 30      # frame rate assumed for image folders
-speed: 1.0          # playback speed; 0 = as fast as possible
-loop: 0             # 1 = restart at the end
+# images_fps: frame rate assumed for image folders
+images_fps: 30
+# speed: playback speed; 0 = as fast as possible
+speed: 1.0
+# loop: 1 = restart at the end
+loop: 0
+
+# Detection
+# detector: none | classical | dnn:MODEL.yaml | MODEL.onnx
+detector: "none"
+# catalog: fruit catalog for the classical detector ("" = built-in)
+catalog: ""
+# eval: 1 = score detections against synthetic ground truth
+eval: 0
 
 # Processing / output
-mono: 0             # 1 = convert to 8-bit grayscale (what OptiTrack cameras deliver)
-record: ""          # record every frame into this folder from the start
-record_dir: "recordings"   # base folder for recordings started with the r key
-ground_truth: ""    # synthetic sources: write ground truth CSV here
-frames: 0           # stop after N frames (0 = no limit)
-headless: 0         # 1 = no window
+# mono: 1 = convert to 8-bit grayscale (what OptiTrack cameras deliver)
+mono: 0
+# record: record every frame into this folder from the start
+record: ""
+# record_dir: base folder for recordings started with the r key
+record_dir: "recordings"
+# ground_truth: synthetic sources write ground truth CSV here
+ground_truth: ""
+# frames: stop after N frames (0 = no limit)
+frames: 0
+# headless: 1 = no window
+headless: 0

@@ -23,6 +23,11 @@ struct AppConfig {
     double speed = 1.0;  ///< playback speed; 0 = as fast as possible
     bool loop = false;
 
+    // Detection
+    std::string detector = "none"; ///< none | classical | dnn:MODEL.yaml | MODEL.onnx
+    std::string catalog;           ///< fruit catalog YAML (empty = built-in)
+    bool eval = false;             ///< synthetic: score detections against ground truth
+
     // Processing / output
     bool mono = false;             ///< convert every frame to Mono8 (simulates OptiTrack)
     std::string record;            ///< record from the start into this folder

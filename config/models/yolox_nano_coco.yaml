@@ -1,0 +1,17 @@
+%YAML:1.0
+---
+# YOLOX-Nano trained on COCO-80 (Apache-2.0). Much faster, less accurate than YOLOX-S.
+# Fruit it knows: banana, apple, orange. Download: cmake -P tools/download_models.cmake
+#   fruitfinder --detector=dnn:config/models/yolox_nano_coco.yaml
+# (Keep comments on their own lines: OpenCV's YAML reader keeps trailing comments.)
+
+# Model path, relative to this file
+model: ../../models/yolox_nano.onnx
+arch: yolox
+input_width: 416
+input_height: 416
+class_names: coco
+score_threshold: 0.25
+nms_threshold: 0.45
+fruit_only: 1
+backend: cpu
