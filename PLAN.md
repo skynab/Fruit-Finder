@@ -454,7 +454,8 @@ deterministic latency simulation). 114 unit tests. Measured on the dev PC (i7-77
 - 240 fps 1280×720 colour with the real classical detector (≈ 28 Hz async): 0 drops,
   MOTA 0.75 / IDF1 0.86 (sync, detector every frame: 0.95 / 0.89 — only possible because
   this detector is fast).
-- Micro: template refine ≈ 22–40 µs/track (small radius), up to ~0.6 ms at radius 48 px;
+- Micro: template refine ≈ 10–30 µs/track at small radius, ≤ ~120 µs at radius 48 px
+  (coarse-to-fine search + direct NCC; before: 20–130 µs and up to ~0.6 ms);
   Kalman 0.8 µs; Hungarian 50×50 55 µs; ring 9.4 M items/s.
 - Simulation (deterministic, 500 fps, detector every 34 ms): apple, blueberry, grape reach
   the start-up-limited recall at every latency from 20 to 300 ms; 0 ID switches.
@@ -477,8 +478,14 @@ Known limits / next steps:
   stale box shapes at high latency (centre is fine, IoU suffers).
 - Crossing fruit can pull a template onto the wrong fruit until the next detection.
 - New tracks need two detections: start-up delay ≈ latency + detector period.
-- Large search windows (coasting/new tracks) cost up to ~0.6 ms/track: add a
-  coarse-to-fine (pyramid) search.
+- ~~Large search windows cost up to ~0.6 ms/track~~ done: coarse-to-fine search (1/2 or
+  1/4 resolution first, best 2 coarse peaks refined at full template resolution) and a
+  direct integer NCC instead of OpenCV's DFT-based matchTemplate for small searches
+  (this OpenCV build has no IPP, so matchTemplate always took the DFT path). Worst case
+  0.63 → 0.12 ms/track; tracker step() 2–2.7× faster in the simulation (e.g. 0.77 →
+  0.28 ms/frame at 500 fps); accuracy equal or slightly better (240 fps classical async:
+  MOTA 0.76 / IDF1 0.86). `RefineConfig::coarse_to_fine = false` restores exhaustive
+  search; a unit test checks both give the same match.
 - Raw binary recording on a background thread (PNG is too slow) — needed for Phase 6.
 
 ### Phase 6 — OptiTrack Camera SDK integration

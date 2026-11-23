@@ -19,6 +19,10 @@ struct RefineConfig {
                                   ///< when template matching fails (spin, blur, occlusion)
     float anchor_min_score = 0.75f; ///< drift correction: re-align on the template from the last
                                     ///< detection when it still matches at least this well
+    bool coarse_to_fine = true;   ///< large searches: match at 1/2 or 1/4 resolution first,
+                                  ///< then refine around the best coarse candidates
+    int coarse_candidates = 2;    ///< coarse peaks refined at full template resolution
+    int coarse_min_radius = 6;    ///< search radius (template pixels) from which to go coarse
 };
 
 /// Grayscale appearance of a tracked fruit, possibly downscaled.
@@ -46,6 +50,12 @@ struct TemplateMatch {
 [[nodiscard]] TemplateMatch findTemplate(const cv::Mat& image, const Template& templ,
                                          cv::Point2f predicted, int radius_px,
                                          const RefineConfig& cfg);
+
+/// Zero-mean normalised cross-correlation of @p templ over @p image (both CV_8UC1), the
+/// same measure as cv::matchTemplate(TM_CCOEFF_NORMED); flat image windows score 0.
+/// Computed directly (no DFT), which is much faster for the small searches used here.
+/// @p result is CV_32F of size (image - templ + 1).
+void matchNccDirect(const cv::Mat& image, const cv::Mat& templ, cv::Mat& result);
 
 /// Blend the appearance at @p center in @p image into @p templ (rate 0..1).
 void blendTemplate(Template& templ, const cv::Mat& image, cv::Point2f center, float rate);

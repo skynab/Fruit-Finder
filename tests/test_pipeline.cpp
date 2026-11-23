@@ -7,6 +7,7 @@
 #include <thread>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "fruitfinder/core/clock.hpp"
 #include "fruitfinder/detection/oracle_detector.hpp"
@@ -95,6 +96,56 @@ TEST(Refine, RejectsTexturelessAndOffImage) {
     cv::randu(noise, 0, 255);
     EXPECT_FALSE(makeTemplate(noise, {90, 90, 40, 40}, {}).valid());  // mostly outside
     EXPECT_TRUE(makeTemplate(noise, {20, 20, 30, 30}, {}).valid());
+}
+
+TEST(Refine, DirectNccMatchesOpenCv) {
+    cv::Mat img(90, 110, CV_8UC1);
+    cv::RNG rng(7);
+    rng.fill(img, cv::RNG::UNIFORM, 0, 255);
+    cv::GaussianBlur(img, img, {5, 5}, 1.5);  // smooth, fruit-like texture
+    const cv::Mat templ = img(cv::Rect(40, 30, 17, 13)).clone();
+    cv::Mat ours, ref;
+    matchNccDirect(img, templ, ours);
+    cv::matchTemplate(img, templ, ref, cv::TM_CCOEFF_NORMED);
+    ASSERT_EQ(ours.size(), ref.size());
+    double max_diff = 0.0;
+    cv::minMaxLoc(cv::abs(ours - ref), nullptr, &max_diff);
+    EXPECT_LT(max_diff, 1e-4);
+    EXPECT_NEAR(ours.at<float>(30, 40), 1.f, 1e-5);
+
+    // Flat image windows score 0 (OpenCV's value there is arbitrary).
+    img(cv::Rect(0, 0, 40, 40)).setTo(100);
+    matchNccDirect(img, templ, ours);
+    EXPECT_EQ(ours.at<float>(5, 5), 0.f);
+}
+
+TEST(Refine, CoarseToFineMatchesExhaustiveSearch) {
+    SyntheticSource src(movingApple(30, PixelFormat::Mono8));
+    ASSERT_TRUE(src.open());
+    Frame f0, f1;
+    ASSERT_TRUE(src.read(f0));
+    const cv::Rect2f box0 = src.groundTruth()[0].box;
+    ASSERT_TRUE(src.read(f1));
+    const cv::Point2f truth = src.groundTruth()[0].center;
+    RefineConfig fast;
+    RefineConfig exhaustive;
+    exhaustive.coarse_to_fine = false;
+    const Template t = makeTemplate(f0.image, box0, fast);
+    ASSERT_TRUE(t.valid());
+    // Predictions far from the fruit, searched with a wide radius (the coasting case).
+    for (const cv::Point2f off : {cv::Point2f(0, 0), cv::Point2f(30, -20), cv::Point2f(-35, 25),
+                                  cv::Point2f(12, 38), cv::Point2f(-40, -5)}) {
+        SCOPED_TRACE(cv::format("offset %.0f,%.0f", off.x, off.y));
+        const TemplateMatch a = findTemplate(f1.image, t, truth + off, 48, fast);
+        const TemplateMatch b = findTemplate(f1.image, t, truth + off, 48, exhaustive);
+        ASSERT_TRUE(a.found);
+        ASSERT_TRUE(b.found);
+        EXPECT_NEAR(a.center.x, b.center.x, 0.01);
+        EXPECT_NEAR(a.center.y, b.center.y, 0.01);
+        EXPECT_NEAR(a.score, b.score, 1e-4);
+        EXPECT_NEAR(a.center.x, truth.x, 1.0);
+        EXPECT_NEAR(a.center.y, truth.y, 1.0);
+    }
 }
 
 // ---------------------------------------------------------------- step / merge
