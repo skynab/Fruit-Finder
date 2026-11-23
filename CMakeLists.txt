@@ -19,6 +19,7 @@ option(FRUIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (used by CI)"
 # ---------------------------------------------------------------------------
 find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui dnn)
 message(STATUS "OpenCV ${OpenCV_VERSION}")
+find_package(Threads REQUIRED)
 
 if(FRUIT_WITH_OPTITRACK AND NOT WIN32)
     message(FATAL_ERROR
@@ -53,10 +54,13 @@ endif()
 add_library(fruitfinder_core
     src/core/fps_counter.cpp
     src/core/frame.cpp
+    src/core/frame_pool.cpp
     src/core/log.cpp
     src/core/pacer.cpp
     src/io/recording.cpp
+    src/platform/thread_util.cpp
     src/sources/opencv_sources.cpp
+    src/sources/preloaded_source.cpp
     src/sources/replay_source.cpp
     src/sources/source_factory.cpp
     src/sources/synthetic_shading.cpp
@@ -64,7 +68,7 @@ add_library(fruitfinder_core
 target_include_directories(fruitfinder_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fruitfinder_core
-    PUBLIC opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio
+    PUBLIC opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio Threads::Threads
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
@@ -88,10 +92,20 @@ target_link_libraries(fruitfinder_detection
 add_library(fruitfinder_tracking
     src/tracking/assignment.cpp
     src/tracking/kalman.cpp
+    src/tracking/refine.cpp
     src/tracking/track_eval.cpp
     src/tracking/tracker.cpp)
 target_link_libraries(fruitfinder_tracking
     PUBLIC fruitfinder_detection
+    PRIVATE fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# High-rate pipeline (capture / tracking / detector threads)
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_pipeline
+    src/pipeline/pipeline.cpp)
+target_link_libraries(fruitfinder_pipeline
+    PUBLIC fruitfinder_tracking
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
@@ -109,12 +123,23 @@ target_link_libraries(fruitfinder_viz
 # ---------------------------------------------------------------------------
 add_executable(fruitfinder
     src/app/main.cpp
-    src/app/app_config.cpp)
+    src/app/app_config.cpp
+    src/app/run_async.cpp)
 target_link_libraries(fruitfinder PRIVATE
     fruitfinder_core
     fruitfinder_detection
     fruitfinder_tracking
+    fruitfinder_pipeline
     fruitfinder_viz
+    fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# Micro-benchmarks
+# ---------------------------------------------------------------------------
+add_executable(fruitfinder_bench
+    bench/bench_main.cpp)
+target_link_libraries(fruitfinder_bench PRIVATE
+    fruitfinder_pipeline
     fruitfinder_options)
 
 # ---------------------------------------------------------------------------

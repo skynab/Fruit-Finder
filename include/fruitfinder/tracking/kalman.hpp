@@ -39,6 +39,17 @@ public:
     /// Correct the state with a measured box.
     void update(const cv::Rect2f& box);
 
+    /// Move the box to @p box (centre and size) without touching the velocity, and set the
+    /// position/size uncertainty to @p pos_noise_px / @p size_noise_px. Used to fold in late
+    /// detections: they fix accumulated drift, while velocity comes from per-frame tracking.
+    void reanchor(const cv::Rect2f& box, double pos_noise_px, double size_noise_px);
+
+    /// Correct only the centre (e.g. from template matching), with its own noise.
+    void updateCenter(const cv::Point2f& center, double noise_px);
+
+    /// Position standard deviation (largest axis), px.
+    [[nodiscard]] double positionStd() const;
+
     [[nodiscard]] cv::Rect2f box() const;
     [[nodiscard]] cv::Point2f center() const {
         return {static_cast<float>(x_[0]), static_cast<float>(x_[1])};

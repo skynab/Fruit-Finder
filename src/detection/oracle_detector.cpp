@@ -1,13 +1,19 @@
 #include "fruitfinder/detection/oracle_detector.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 
 #include "fruitfinder/detection/eval.hpp"
 
 namespace fruitfinder {
 
 std::vector<Detection> OracleDetector::detect(const Frame& frame) {
+    if (opts_.latency_ms > 0.f) {
+        std::this_thread::sleep_for(std::chrono::microseconds(
+            static_cast<int64_t>(opts_.latency_ms * 1000.f)));
+    }
     std::vector<Detection> out;
     const cv::Size size = frame.image.size();
     // Seeded per frame so results are reproducible and independent of call order.
@@ -15,7 +21,10 @@ std::vector<Detection> OracleDetector::detect(const Frame& frame) {
     const cv::Rect2f image(0.f, 0.f, static_cast<float>(size.width),
                            static_cast<float>(size.height));
 
-    for (const TruthBox& t : truthFromSynthetic(source_.groundTruth(), size, opts_.min_visible)) {
+    // Ground truth at this frame's own time (not "the last frame read"), so the oracle also
+    // works when the detector runs behind the source on another thread.
+    const auto truth = source_.groundTruthAt(static_cast<double>(frame.t_ns) * 1e-9);
+    for (const TruthBox& t : truthFromSynthetic(truth, size, opts_.min_visible)) {
         if (t.ignore || rng.uniform(0.f, 1.f) < opts_.miss_rate) {
             continue;
         }
@@ -57,8 +66,9 @@ std::vector<Detection> OracleDetector::detect(const Frame& frame) {
 }
 
 std::string OracleDetector::name() const {
-    return cv::format("oracle (noise %.1f px, miss %.0f%%, fp %.1f/frame)", opts_.position_noise_px,
-                      opts_.miss_rate * 100.f, opts_.false_positives);
+    return cv::format("oracle (noise %.1f px, miss %.0f%%, fp %.1f/frame, latency %.0f ms)",
+                      opts_.position_noise_px, opts_.miss_rate * 100.f, opts_.false_positives,
+                      opts_.latency_ms);
 }
 
 }  // namespace fruitfinder

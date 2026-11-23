@@ -431,6 +431,44 @@ detector time is benchmarked on this machine.
 while the detector runs at its own slower rate, and tracking accuracy matches the
 synchronous Phase 3 tracker.
 
+**Status: implemented on Windows.** Lock-free SPSC ring (C++20 atomic wait), latest-frame
+mailbox, frame pool, best-effort thread priorities (Win/Linux/macOS), template
+refinement with anchor-based drift correction, latency-aware merging, catch-up tracking,
+`Pipeline` class, `--async`, `--preload`, `fruitfinder_bench` (micro-benchmarks + a
+deterministic latency simulation). 114 unit tests. Measured on the dev PC (i7-7700):
+- 500 fps 1280×1024 grayscale, real time: 0 dropped frames, frame latency p50 ≈ 3.5 ms,
+  tracking work ≈ 0.7 ms/frame for 5 tracks, template match success 100 %, 0 ID switches,
+  with an emulated 35 ms detector (≈ 22 Hz) and with a 220 ms one (≈ 5 Hz).
+- 240 fps 1280×720 colour with the real classical detector (≈ 28 Hz async): 0 drops,
+  MOTA 0.75 / IDF1 0.86 (sync, detector every frame: 0.95 / 0.89 — only possible because
+  this detector is fast).
+- Micro: template refine ≈ 22–40 µs/track (small radius), up to ~0.6 ms at radius 48 px;
+  Kalman 0.8 µs; Hungarian 50×50 55 µs; ring 9.4 M items/s.
+- Simulation (deterministic, 500 fps, detector every 34 ms): apple, blueberry, grape reach
+  the start-up-limited recall at every latency from 20 to 300 ms; 0 ID switches.
+
+Lessons (each was a real bug found with the simulation):
+- Late detections must be matched against the track's position *at the detection's
+  time*; tracks need per-frame position history.
+- Fold late detections in as a position/size *re-anchor*, not a Kalman update — a stale
+  measurement through the filter destabilised the velocity.
+- When latency > detector period, corrections overlap: apply each correction to the
+  history too, or later merges count it twice.
+- Templates blended every frame drift (~0.4 px/frame on smooth fruit): re-align on the
+  anchor template from the last detection; re-cut templates from the *newest* frame
+  (the detection frame's appearance is stale for spinning fruit).
+- Tracks born from late detections need catch-up through recent frames (bounded to 24
+  steps, ≤ ~18 ms), and timeouts must count from when a detection *arrives*.
+
+Known limits / next steps:
+- Box *size* only comes from detections, so fast-spinning elongated fruit (banana) have
+  stale box shapes at high latency (centre is fine, IoU suffers).
+- Crossing fruit can pull a template onto the wrong fruit until the next detection.
+- New tracks need two detections: start-up delay ≈ latency + detector period.
+- Large search windows (coasting/new tracks) cost up to ~0.6 ms/track: add a
+  coarse-to-fine (pyramid) search.
+- Raw binary recording on a background thread (PNG is too slow) — needed for Phase 6.
+
 ### Phase 6 — OptiTrack Camera SDK integration
 - `OptiTrackSource` implementing `IFrameSource`:
   - Initialize the camera manager, enumerate cameras, choose by serial number from config.
@@ -552,5 +590,6 @@ replays identically on all three OSes.
 4. ~~Phase 2 COCO detector for a quick banana/apple/orange demo~~ (done on Windows;
    check with real fruit in front of the webcam).
 5. ~~Phase 3 tracking v1~~ (done on Windows; check with real fruit on the webcam).
-6. Phase 4 custom detector (permissive model, grayscale variant), or Phase 5 high-rate
-   architecture first if the synthetic pipeline is enough for now.
+6. ~~Phase 5 high-rate architecture~~ (done on Windows).
+7. Next: raw recording format + Phase 6 OptiTrack source (needs the cameras/SDK), or
+   Phase 4 custom detector (needs labelled data and ideally a GPU for training).

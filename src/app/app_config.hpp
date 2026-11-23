@@ -31,9 +31,16 @@ struct AppConfig {
     double oracle_miss = 0.0;      ///< --detector=oracle: probability of missing an object
     double oracle_fp = 0.0;        ///< --detector=oracle: false positives per frame
 
+    double oracle_latency_ms = 0.0;///< --detector=oracle: simulated inference time
+
     // Tracking
     bool track = false;            ///< run the multi-object tracker on the detections
     std::string tracks_csv;        ///< write confirmed tracks per frame to this CSV
+
+    // High-rate pipeline
+    bool async = false;            ///< threaded pipeline: detector on its own thread
+    double detect_hz = 0.0;        ///< --async: cap on detector rate (0 = as fast as it can)
+    int64_t preload = 0;           ///< read this many frames into memory first (0 = off)
 
     // Processing / output
     bool mono = false;             ///< convert every frame to Mono8 (simulates OptiTrack)

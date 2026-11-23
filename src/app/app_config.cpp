@@ -50,7 +50,11 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "oracle_noise", cfg.oracle_noise);
         readInto(root, "oracle_miss", cfg.oracle_miss);
         readInto(root, "oracle_fp", cfg.oracle_fp);
+        readInto(root, "oracle_latency_ms", cfg.oracle_latency_ms);
         readInto(root, "track", cfg.track);
+        readInto(root, "async", cfg.async);
+        readInto(root, "detect_hz", cfg.detect_hz);
+        readInto(root, "preload", cfg.preload);
         readInto(root, "tracks_csv", cfg.tracks_csv);
         readInto(root, "mono", cfg.mono);
         readInto(root, "record", cfg.record);

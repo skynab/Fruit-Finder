@@ -17,6 +17,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "app_config.hpp"
+#include "run_async.hpp"
 #include "fruitfinder/core/clock.hpp"
 #include "fruitfinder/core/fps_counter.hpp"
 #include "fruitfinder/core/frame.hpp"
@@ -28,6 +29,7 @@
 #include "fruitfinder/tracking/track_eval.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
 #include "fruitfinder/io/recording.hpp"
+#include "fruitfinder/sources/preloaded_source.hpp"
 #include "fruitfinder/sources/source_factory.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
 #include "fruitfinder/viz/overlay.hpp"
@@ -58,6 +60,10 @@ constexpr const char* kKeys =
     "{oracle_fp      |  | --detector=oracle: false positives per frame}"
     "{track t        |  | track detections over time (needs a detector)}"
     "{tracks_csv     |  | write confirmed tracks per frame to this CSV}"
+    "{oracle_latency |  | --detector=oracle: simulated inference time in ms}"
+    "{async a        |  | threaded high-rate pipeline: detector on its own thread, template refinement every frame}"
+    "{detect_hz      |  | --async: cap on detector rate (default: as fast as it can)}"
+    "{preload        |  | read this many frames into memory first (clean input for benchmarks)}"
     "{mono           |  | convert frames to 8-bit grayscale, like OptiTrack cameras}"
     "{record         |  | record every frame into this folder}"
     "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
@@ -83,6 +89,10 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("oracle_fp")) c.oracle_fp = a.get<double>("oracle_fp");
     if (a.has("track")) c.track = true;
     if (a.has("tracks_csv")) c.tracks_csv = a.get<std::string>("tracks_csv");
+    if (a.has("oracle_latency")) c.oracle_latency_ms = a.get<double>("oracle_latency");
+    if (a.has("async")) c.async = true;
+    if (a.has("detect_hz")) c.detect_hz = a.get<double>("detect_hz");
+    if (a.has("preload")) c.preload = a.get<int>("preload");
     if (a.has("mono")) c.mono = true;
     if (a.has("record")) c.record = a.get<std::string>("record");
     if (a.has("record_dir")) c.record_dir = a.get<std::string>("record_dir");
@@ -97,7 +107,7 @@ int main(int argc, char** argv) {
     cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_WARNING);
 
     cv::CommandLineParser args(argc, argv, kKeys);
-    args.about("Fruit-Finder (Phase 1): play, view and record frame sources");
+    args.about("Fruit-Finder: fruit detection and tracking");
     if (args.has("help")) {
         args.printMessage();
         std::printf("\n%s", viewerHelpText());
@@ -139,10 +149,17 @@ int main(int argc, char** argv) {
     opts.ground_truth_csv = cfg.ground_truth;
 
     FrameSourcePtr source = makeSource(*spec, opts);
-    if (!source || !source->open()) {
+    if (!source) {
         return 1;
     }
+    // Keep a typed pointer before any wrapping (the wrapper owns the source).
     auto* synthetic = dynamic_cast<SyntheticSource*>(source.get());
+    if (cfg.preload > 0) {
+        source = std::make_unique<PreloadedSource>(std::move(source), cfg.preload);
+    }
+    if (!source->open()) {
+        return 1;
+    }
     logInfo(cv::format("Source: %s, %dx%d %s, %.1f fps%s", source->describe().c_str(),
                        source->resolution().width, source->resolution().height,
                        toString(source->format()), source->nominalFps(),
@@ -173,6 +190,7 @@ int main(int argc, char** argv) {
         o.size_noise_frac = static_cast<float>(cfg.oracle_noise) / 100.f;
         o.miss_rate = static_cast<float>(cfg.oracle_miss);
         o.false_positives = static_cast<float>(cfg.oracle_fp);
+        o.latency_ms = static_cast<float>(cfg.oracle_latency_ms);
         detector = std::make_unique<OracleDetector>(*synthetic, o);
     } else {
         detector = makeDetector(cfg.detector, catalog, detector_ok);
@@ -209,6 +227,18 @@ int main(int argc, char** argv) {
             return 1;
         }
         tracks_out << "frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n";
+    }
+
+    // ---------------------------------------------------------------- async pipeline
+    if (cfg.async) {
+        if (!detector) {
+            logError("--async needs a detector (e.g. --detector=classical)");
+            return 2;
+        }
+        if (!cfg.record.empty()) {
+            logWarn("--record is not supported with --async (PNG writing is too slow); ignoring");
+        }
+        return runAsync(cfg, *source, synthetic, *detector, tracks_out);
     }
 
     // ---------------------------------------------------------------- recording
@@ -324,8 +354,9 @@ int main(int argc, char** argv) {
                 const double ms = nsToSeconds(nowNs() - t0) * 1e3;
                 detect_ms = detect_ms == 0.0 ? ms : 0.9 * detect_ms + 0.1 * ms;
                 if (cfg.eval) {
-                    evaluator.add(detections, truthFromSynthetic(synthetic->groundTruth(),
-                                                                 frame.image.size()));
+                    evaluator.add(detections,
+                                  truthFromSynthetic(synthetic->groundTruthAt(nsToSeconds(frame.t_ns)),
+                                                     frame.image.size()));
                 }
             }
             if (cfg.track) {
@@ -361,19 +392,8 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (cfg.eval) {
-                    const auto& gt = synthetic->groundTruth();
-                    const auto boxes = truthFromSynthetic(gt, frame.image.size());
-                    // truthFromSynthetic skips non-fruit labels; walk both lists in step.
-                    std::vector<TruthObject> truth;
-                    size_t k = 0;
-                    for (const auto& g : gt) {
-                        const auto cls = parseFruitClass(g.label);
-                        if (!cls || *cls == FruitClass::Unknown) {
-                            continue;
-                        }
-                        truth.push_back({g.object_id, boxes[k].box, boxes[k].ignore});
-                        ++k;
-                    }
+                    const auto truth = trackingTruthFromSynthetic(
+                        synthetic->groundTruthAt(nsToSeconds(frame.t_ns)), frame.image.size());
                     std::vector<TrackOutput> outputs;
                     for (const Track* t : active) {
                         outputs.push_back({t->id, t->box});
@@ -407,7 +427,7 @@ int main(int argc, char** argv) {
                 frame.image.copyTo(view);
             }
             if (synthetic && show_truth) {
-                drawGroundTruth(view, synthetic->groundTruth());
+                drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(frame.t_ns)));
             }
             if (cfg.track) {
                 drawTracks(view, tracker.tracks(), trails);

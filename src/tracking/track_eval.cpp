@@ -4,9 +4,28 @@
 #include <cmath>
 
 #include "fruitfinder/detection/detection.hpp"
+#include "fruitfinder/detection/eval.hpp"
+#include "fruitfinder/sources/synthetic_source.hpp"
 #include "fruitfinder/tracking/assignment.hpp"
 
 namespace fruitfinder {
+
+std::vector<TruthObject> trackingTruthFromSynthetic(const std::vector<GroundTruth>& gt,
+                                                    cv::Size image, float min_visible) {
+    std::vector<TruthObject> out;
+    const std::vector<TruthBox> boxes = truthFromSynthetic(gt, image, min_visible);
+    // truthFromSynthetic skips non-fruit labels; walk both lists in step.
+    size_t k = 0;
+    for (const auto& g : gt) {
+        const auto cls = parseFruitClass(g.label);
+        if (!cls || *cls == FruitClass::Unknown) {
+            continue;
+        }
+        out.push_back({g.object_id, boxes[k].box, boxes[k].ignore});
+        ++k;
+    }
+    return out;
+}
 
 namespace {
 cv::Point2f centerOf(const cv::Rect2f& r) { return {r.x + r.width / 2.f, r.y + r.height / 2.f}; }

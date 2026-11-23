@@ -8,6 +8,13 @@
 
 namespace fruitfinder {
 
+namespace {
+constexpr int64_t kHistoryKeepNs = 3'000'000'000;  // 3 s of per-frame positions per track
+constexpr size_t kHistoryMaxEntries = 8192;
+
+cv::Point2f centerOf(const cv::Rect2f& r) { return {r.x + r.width / 2.f, r.y + r.height / 2.f}; }
+}  // namespace
+
 const char* toString(TrackState s) {
     switch (s) {
         case TrackState::Tentative:
@@ -22,38 +29,47 @@ const char* toString(TrackState s) {
 
 void Tracker::reset() {
     tracks_.clear();
+    history_.clear();
     next_id_ = 1;
     started_ = false;
     last_t_ns_ = 0;
+    last_merge_t_ns_ = -1;
+    det_period_s_ = 0.0;
 }
 
 std::vector<const Track*> Tracker::activeTracks() const {
     std::vector<const Track*> out;
     for (const auto& t : tracks_) {
-        if (t.state == TrackState::Confirmed && t.last_detected_ns == last_t_ns_) {
+        if (t.state == TrackState::Confirmed) {
             out.push_back(&t);
         }
     }
     return out;
 }
 
-double Tracker::matchCost(const Track& t, const Detection& d) const {
-    const cv::Rect2f predicted = t.kalman.box();
-    const float overlap = iou(predicted, d.box);
+double Tracker::gatedCost(const Track& t, const Detection& d, const cv::Rect2f& ref,
+                          bool use_mahalanobis) const {
+    const float overlap = iou(ref, d.box);
     double cost = 1.0 - overlap;
     if (overlap < cfg_.min_iou) {
-        // Small or fast objects may not overlap their prediction; accept them only if the
-        // centre is statistically close, and make such matches cost more.
-        const cv::Point2f c(d.box.x + d.box.width / 2.f, d.box.y + d.box.height / 2.f);
-        const double m2 = t.kalman.mahalanobis2(c);
-        const cv::Point2f off = c - t.kalman.center();
+        // Small or fast objects may not overlap their reference box; accept them only if
+        // the centre is close, and make such matches cost more.
+        const cv::Point2f off = centerOf(d.box) - centerOf(ref);
         const double dist = std::hypot(off.x, off.y);
-        const double min_gate =
-            cfg_.min_gate_size_frac * std::max(predicted.width, predicted.height);
-        if (m2 > cfg_.gate_mahalanobis2 && dist > min_gate) {
-            return kForbiddenCost;
+        const double size_gate = cfg_.min_gate_size_frac * std::max(ref.width, ref.height);
+        double m2 = 0.0;
+        if (use_mahalanobis) {
+            m2 = t.kalman.mahalanobis2(centerOf(d.box));
+            if (m2 > cfg_.gate_mahalanobis2 && dist > size_gate) {
+                return kForbiddenCost;
+            }
+            cost += 0.5 * std::min(1.0, m2 / cfg_.gate_mahalanobis2);
+        } else {
+            if (dist > size_gate) {
+                return kForbiddenCost;
+            }
+            cost += 0.5 * dist / std::max(1.0, size_gate);
         }
-        cost += 0.5 * std::min(1.0, m2 / cfg_.gate_mahalanobis2);
     }
     if (d.cls != t.cls && d.cls != FruitClass::Unknown && t.cls != FruitClass::Unknown) {
         if (cfg_.class_mismatch_cost < 0.f) {
@@ -64,10 +80,7 @@ double Tracker::matchCost(const Track& t, const Detection& d) const {
     return cost;
 }
 
-void Tracker::applyDetection(Track& t, const Detection& d, int64_t t_ns) {
-    t.kalman.update(d.box);
-    t.box = t.kalman.box();
-    t.velocity = t.kalman.velocity();
+void Tracker::noteDetection(Track& t, const Detection& d, int64_t det_t_ns, int confirm_needed) {
     t.class_votes[static_cast<size_t>(d.cls)] += std::max(d.score, 0.01f);
     // Majority vote, preferring real classes over Unknown.
     size_t best = static_cast<size_t>(FruitClass::Unknown);
@@ -81,38 +94,57 @@ void Tracker::applyDetection(Track& t, const Detection& d, int64_t t_ns) {
     t.cls = static_cast<FruitClass>(best);
     t.confidence = t.hits == 0 ? d.score : 0.8f * t.confidence + 0.2f * d.score;
     ++t.hits;
-    t.last_detected_ns = t_ns;
+    t.last_detected_ns = std::max(t.last_detected_ns, det_t_ns);
+    t.last_merged_ns = std::max({t.last_merged_ns, det_t_ns, last_t_ns_});
     if (t.state == TrackState::Lost ||
-        (t.state == TrackState::Tentative && t.hits >= cfg_.confirm_hits)) {
+        (t.state == TrackState::Tentative && t.hits >= confirm_needed)) {
         t.state = TrackState::Confirmed;
     }
 }
 
+Track Tracker::makeTrack(const Detection& d, int64_t t_ns, int confirm_needed) {
+    Track t;
+    t.id = next_id_++;
+    t.kalman.init(d.box, cfg_.kalman);
+    t.first_seen_ns = t_ns;
+    t.last_updated_ns = t_ns;
+    t.last_seen_ns = t_ns;
+    t.box = d.box;
+    t.cls = d.cls;
+    noteDetection(t, d, t_ns, confirm_needed);
+    if (confirm_needed <= 1) {
+        t.state = TrackState::Confirmed;
+    }
+    return t;
+}
+
 void Tracker::associate(const std::vector<size_t>& track_idx, const std::vector<size_t>& det_idx,
                         const std::vector<Detection>& dets, std::vector<bool>& track_matched,
-                        std::vector<bool>& det_used, int64_t t_ns) {
+                        std::vector<bool>& det_used, const CostFn& cost, const ApplyFn& apply) {
     if (track_idx.empty() || det_idx.empty()) {
         return;
     }
-    std::vector<std::vector<double>> cost(track_idx.size(),
-                                          std::vector<double>(det_idx.size(), kForbiddenCost));
+    std::vector<std::vector<double>> c(track_idx.size(),
+                                       std::vector<double>(det_idx.size(), kForbiddenCost));
     for (size_t r = 0; r < track_idx.size(); ++r) {
-        for (size_t c = 0; c < det_idx.size(); ++c) {
-            cost[r][c] = matchCost(tracks_[track_idx[r]], dets[det_idx[c]]);
+        for (size_t k = 0; k < det_idx.size(); ++k) {
+            c[r][k] = cost(tracks_[track_idx[r]], dets[det_idx[k]]);
         }
     }
-    const std::vector<int> assignment = solveAssignment(cost);
+    const std::vector<int> assignment = solveAssignment(c);
     for (size_t r = 0; r < assignment.size(); ++r) {
         if (assignment[r] < 0) {
             continue;
         }
         const size_t ti = track_idx[r];
         const size_t di = det_idx[static_cast<size_t>(assignment[r])];
-        applyDetection(tracks_[ti], dets[di], t_ns);
+        apply(tracks_[ti], dets[di]);
         track_matched[ti] = true;
         det_used[di] = true;
     }
 }
+
+// ============================================================================ synchronous
 
 const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, int64_t t_ns) {
     if (started_ && t_ns < last_t_ns_) {
@@ -159,23 +191,29 @@ const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, in
         return idx;
     };
     const auto established = [](const Track& t) { return t.state != TrackState::Tentative; };
+    const auto tentative = [](const Track& t) { return t.state == TrackState::Tentative; };
+    const CostFn cost = [&](const Track& t, const Detection& d) {
+        return gatedCost(t, d, t.kalman.box(), /*use_mahalanobis=*/true);
+    };
+    const ApplyFn apply = [&](Track& t, const Detection& d) {
+        t.kalman.update(d.box);
+        t.box = t.kalman.box();
+        t.velocity = t.kalman.velocity();
+        t.last_seen_ns = t_ns;
+        noteDetection(t, d, t_ns, cfg_.confirm_hits);
+    };
 
     // 3a. Established tracks take the confident detections first.
-    associate(pick(established), high, dets, matched, used, t_ns);
+    associate(pick(established), high, dets, matched, used, cost, apply);
     // 3b. Remaining established tracks may continue on weak detections (partly hidden fruit).
-    associate(pick(established), low, dets, matched, used, t_ns);
+    associate(pick(established), low, dets, matched, used, cost, apply);
     // 3c. New (tentative) tracks get the confident detections that are left.
-    associate(pick([](const Track& t) { return t.state == TrackState::Tentative; }), unused(high),
-              dets, matched, used, t_ns);
+    associate(pick(tentative), unused(high), dets, matched, used, cost, apply);
 
     // 4. Lifecycle of unmatched tracks.
     for (size_t i = 0; i < tracks_.size(); ++i) {
-        if (matched[i]) {
-            continue;
-        }
-        Track& t = tracks_[i];
-        if (t.state == TrackState::Confirmed) {
-            t.state = TrackState::Lost;
+        if (!matched[i] && tracks_[i].state == TrackState::Confirmed) {
+            tracks_[i].state = TrackState::Lost;
         }
     }
     const int64_t tentative_ns = secondsToNs(cfg_.tentative_timeout_s);
@@ -188,24 +226,286 @@ const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, in
 
     // 5. Unclaimed confident detections start new tracks.
     for (size_t i : high) {
+        if (!used[i] && dets[i].score >= cfg_.new_track_score) {
+            tracks_.push_back(makeTrack(dets[i], t_ns, cfg_.confirm_hits));
+        }
+    }
+    return tracks_;
+}
+
+bool Tracker::refineOn(Track& t, const Frame& frame) {
+    const RefineConfig& rc = cfg_.refine;
+    const int64_t t_ns = frame.t_ns;
+    t.kalman.predict(nsToSeconds(t_ns - t.last_updated_ns));
+    t.last_updated_ns = t_ns;
+
+    bool found = false;
+    if (rc.enabled && t.appearance.valid()) {
+        ++refine_attempts_;
+        const int radius =
+            rc.min_radius_px + static_cast<int>(std::ceil(3.0 * t.kalman.positionStd()));
+        const TemplateMatch m = findTemplate(frame.image, t.appearance, t.kalman.center(), radius, rc);
+        t.match_score = m.score;
+        if (m.found) {
+            found = true;
+            cv::Point2f center = m.center;
+            // Drift correction: the live template slowly slides as it is blended; re-align on
+            // the anchor (from the last detection) while it still resembles the fruit.
+            if (t.anchor.valid()) {
+                const TemplateMatch a = findTemplate(frame.image, t.anchor, center, 0, rc);
+                if (a.found && a.score >= rc.anchor_min_score) {
+                    center = a.center;
+                }
+            }
+            t.kalman.updateCenter(center, rc.meas_noise_px * t.appearance.scale);
+            t.last_seen_ns = t_ns;
+            if (m.score >= rc.blend_above) {
+                blendTemplate(t.appearance, frame.image, center, rc.template_blend);
+            }
+        }
+    }
+    t.box = t.kalman.box();
+    t.velocity = t.kalman.velocity();
+    if (rc.enabled) {
+        if (found && t.state == TrackState::Lost) {
+            t.state = TrackState::Confirmed;
+        } else if (!found && t.state == TrackState::Confirmed &&
+                   t_ns - t.last_seen_ns > secondsToNs(rc.max_miss_s)) {
+            // Short misses (spin, blur) coast on the prediction; longer ones are lost.
+            t.state = TrackState::Lost;
+        }
+    }
+    auto& hist = history_[t.id];
+    hist.push_back({t_ns, t.box});
+    while (!hist.empty() &&
+           (hist.size() > kHistoryMaxEntries || t_ns - hist.front().t_ns > kHistoryKeepNs)) {
+        hist.pop_front();
+    }
+    return found;
+}
+
+// ============================================================================ high-rate
+
+const std::vector<Track>& Tracker::step(const Frame& frame) {
+    const int64_t t_ns = frame.t_ns;
+    if (started_ && t_ns < last_t_ns_) {
+        reset();
+    }
+    started_ = true;
+    last_t_ns_ = t_ns;
+    refine_attempts_ = 0;
+    refine_hits_ = 0;
+
+    for (auto& t : tracks_) {
+        if (refineOn(t, frame)) {
+            ++refine_hits_;
+        }
+    }
+
+    // Lifecycle. Timeouts stretch with the detector's actual rate, so a slow detector
+    // (e.g. 5 Hz) does not kill tracks between its results.
+    const double period = det_period_s_;
+    const int64_t tentative_ns =
+        secondsToNs(std::max(cfg_.tentative_timeout_s, 2.5 * period));
+    const int64_t redetect_ns = secondsToNs(std::max(cfg_.redetect_timeout_s, 3.0 * period));
+    const int64_t coast_ns = secondsToNs(cfg_.max_coast_s);
+    std::erase_if(tracks_, [&](const Track& t) {
+        const int64_t since_det = t_ns - t.last_merged_ns;
+        const bool dead = (t.state == TrackState::Tentative && since_det > tentative_ns) ||
+                          since_det > redetect_ns || t_ns - t.last_seen_ns > coast_ns;
+        if (dead) {
+            history_.erase(t.id);
+        }
+        return dead;
+    });
+
+    // A tentative track sitting on top of a confirmed one is a duplicate (e.g. born from a
+    // late detection that failed to associate).
+    std::vector<uint32_t> duplicates;
+    for (const auto& t : tracks_) {
+        if (t.state != TrackState::Tentative) {
+            continue;
+        }
+        for (const auto& o : tracks_) {
+            if (o.state != TrackState::Tentative && iou(o.box, t.box) > 0.6f) {
+                duplicates.push_back(t.id);
+                break;
+            }
+        }
+    }
+    for (uint32_t id : duplicates) {
+        history_.erase(id);
+        std::erase_if(tracks_, [id](const Track& t) { return t.id == id; });
+    }
+    return tracks_;
+}
+
+std::optional<cv::Rect2f> Tracker::boxAt(const Track& t, int64_t t_ns) const {
+    const auto it = history_.find(t.id);
+    if (it == history_.end() || it->second.empty()) {
+        return std::nullopt;
+    }
+    const auto& h = it->second;
+    // Nearest entry in time. Normally there is an exact one (every step() records one);
+    // a track born from a late detection has a gap before its first refinement.
+    auto pos = std::lower_bound(h.begin(), h.end(), t_ns,
+                                [](const HistoryEntry& e, int64_t v) { return e.t_ns < v; });
+    const HistoryEntry* best = nullptr;
+    if (pos != h.end()) {
+        best = &*pos;
+    }
+    if (pos != h.begin()) {
+        const HistoryEntry* before = &*(pos - 1);
+        if (!best || t_ns - before->t_ns <= best->t_ns - t_ns) {
+            best = before;
+        }
+    }
+    cv::Rect2f box = best->box;
+    if (best->t_ns != t_ns) {
+        // Extrapolate along the current velocity estimate.
+        const double dt = nsToSeconds(t_ns - best->t_ns);
+        box.x += static_cast<float>(t.velocity.x * dt);
+        box.y += static_cast<float>(t.velocity.y * dt);
+    }
+    return box;
+}
+
+void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& det_frame,
+                              const std::vector<const Frame*>& newer_frames) {
+    const int64_t t_k = det_frame.t_ns;
+    const Frame& latest = newer_frames.empty() ? det_frame : *newer_frames.back();
+    if (last_merge_t_ns_ >= 0 && t_k > last_merge_t_ns_) {
+        const double dt = nsToSeconds(t_k - last_merge_t_ns_);
+        det_period_s_ = det_period_s_ == 0.0 ? dt : 0.8 * det_period_s_ + 0.2 * dt;
+    }
+    last_merge_t_ns_ = t_k;
+    if (!started_) {
+        started_ = true;
+        last_t_ns_ = t_k;
+    }
+
+    std::vector<size_t> high, low;
+    for (size_t i = 0; i < dets.size(); ++i) {
+        if (dets[i].score >= cfg_.high_score) {
+            high.push_back(i);
+        } else if (dets[i].score >= cfg_.low_score) {
+            low.push_back(i);
+        }
+    }
+    std::vector<bool> matched(tracks_.size(), false);
+    std::vector<bool> used(dets.size(), false);
+
+    // Where each track was at the detection frame's time.
+    std::vector<std::optional<cv::Rect2f>> ref(tracks_.size());
+    for (size_t i = 0; i < tracks_.size(); ++i) {
+        ref[i] = boxAt(tracks_[i], t_k);
+    }
+    const auto pick = [&](auto pred) {
+        std::vector<size_t> idx;
+        for (size_t i = 0; i < tracks_.size(); ++i) {
+            if (!matched[i] && ref[i].has_value() && pred(tracks_[i])) {
+                idx.push_back(i);
+            }
+        }
+        return idx;
+    };
+    const auto unused = [&](const std::vector<size_t>& from) {
+        std::vector<size_t> idx;
+        for (size_t i : from) {
+            if (!used[i]) {
+                idx.push_back(i);
+            }
+        }
+        return idx;
+    };
+    const auto indexOf = [&](const Track& t) { return static_cast<size_t>(&t - tracks_.data()); };
+    const CostFn cost = [&](const Track& t, const Detection& d) {
+        return gatedCost(t, d, *ref[indexOf(t)], /*use_mahalanobis=*/false);
+    };
+    const ApplyFn apply = [&](Track& t, const Detection& d) {
+        // Carry the detection forward by how far the track has moved since t_k.
+        const cv::Rect2f& ref_box = *ref[indexOf(t)];
+        const cv::Point2f moved = t.kalman.center() - centerOf(ref_box);
+        cv::Rect2f now = d.box;
+        now.x += moved.x;
+        now.y += moved.y;
+        // The track was off by `drift` at t_k, and (assuming the error persisted) ever since.
+        // Fix the recorded history from t_k on as well, so a later detection whose window
+        // overlaps this one does not apply the same correction twice.
+        const cv::Point2f drift = centerOf(d.box) - centerOf(ref_box);
+        if (auto h = history_.find(t.id); h != history_.end()) {
+            for (auto& e : h->second) {
+                if (e.t_ns >= t_k) {
+                    e.box.x += drift.x;
+                    e.box.y += drift.y;
+                }
+            }
+        }
+        // A late detection corrects position/size drift; velocity stays with the per-frame
+        // tracking (a full Kalman update with a stale measurement destabilises it).
+        t.kalman.reanchor(now, cfg_.kalman.meas_pos_noise, cfg_.kalman.meas_size_noise);
+        t.box = t.kalman.box();
+        t.velocity = t.kalman.velocity();
+        t.last_seen_ns = std::max(t.last_seen_ns, last_t_ns_);
+        // Re-anchor the appearance. The detection frame is old (detector latency), so for
+        // spinning fruit its appearance is stale; the newest frame at the corrected position
+        // gives a current, drift-free template.
+        Template fresh;
+        if (latest.t_ns == last_t_ns_) {
+            // The detector's box, carried forward to the newest frame: precise geometry,
+            // current appearance.
+            fresh = makeTemplate(latest.image, now, cfg_.refine);
+        }
+        if (!fresh.valid()) {
+            fresh = makeTemplate(det_frame.image, d.box, cfg_.refine);
+        }
+        if (fresh.valid()) {
+            t.anchor = fresh;
+            t.appearance = std::move(fresh);
+            t.appearance.patch = t.appearance.patch.clone();  // live copy diverges from anchor
+            t.appearance.patch8 = t.appearance.patch8.clone();
+        }
+        noteDetection(t, d, t_k, cfg_.confirm_detections);
+    };
+    const auto established = [](const Track& t) { return t.state != TrackState::Tentative; };
+    const auto tentative = [](const Track& t) { return t.state == TrackState::Tentative; };
+
+    associate(pick(established), high, dets, matched, used, cost, apply);
+    associate(pick(established), low, dets, matched, used, cost, apply);
+    associate(pick(tentative), unused(high), dets, matched, used, cost, apply);
+
+    // New tracks start at the detection's time and position; the next step() predicts
+    // them forward and the template search (with a wide window, since the position is
+    // uncertain) finds them in the current frame.
+    for (size_t i : high) {
         if (used[i] || dets[i].score < cfg_.new_track_score) {
             continue;
         }
-        Track t;
-        t.id = next_id_++;
-        t.kalman.init(dets[i].box, cfg_.kalman);
-        t.first_seen_ns = t_ns;
-        t.last_updated_ns = t_ns;
-        t.box = dets[i].box;
-        t.class_votes[static_cast<size_t>(dets[i].cls)] += std::max(dets[i].score, 0.01f);
-        t.cls = dets[i].cls;
-        t.confidence = dets[i].score;
-        t.hits = 1;
-        t.last_detected_ns = t_ns;
-        t.state = cfg_.confirm_hits <= 1 ? TrackState::Confirmed : TrackState::Tentative;
-        tracks_.push_back(t);
+        Track t = makeTrack(dets[i], t_k, cfg_.confirm_detections);
+        t.appearance = makeTemplate(det_frame.image, dets[i].box, cfg_.refine);
+        t.anchor = t.appearance;
+        t.appearance.patch = t.appearance.patch.clone();
+        t.appearance.patch8 = t.appearance.patch8.clone();
+        history_[t.id].push_back({t_k, t.box});
+        // Catch up through the frames since the detection, so the track starts where the
+        // fruit is now and with a measured velocity.
+        std::vector<const Frame*> steps;
+        for (const Frame* f : newer_frames) {
+            if (f->t_ns > t_k) {
+                steps.push_back(f);
+            }
+        }
+        const size_t n = steps.size();
+        const size_t max_steps = static_cast<size_t>(std::max(1, cfg_.max_catchup_steps));
+        const size_t stride = n > max_steps ? (n + max_steps - 1) / max_steps : 1;
+        for (size_t k = 0; k < n; ++k) {
+            // Evenly spaced, always ending on the newest frame.
+            if ((n - 1 - k) % stride == 0) {
+                refineOn(t, *steps[k]);
+            }
+        }
+        tracks_.push_back(std::move(t));
     }
-    return tracks_;
 }
 
 }  // namespace fruitfinder

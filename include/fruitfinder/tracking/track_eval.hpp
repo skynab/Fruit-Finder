@@ -23,6 +23,13 @@ struct TrackOutput {
     cv::Rect2f box;
 };
 
+struct GroundTruth;  // synthetic_source.hpp
+
+/// Tracking truth from synthetic ground truth: fruit labels only, boxes clipped to the
+/// image, objects with less than @p min_visible of their box on-image marked ignore.
+[[nodiscard]] std::vector<TruthObject> trackingTruthFromSynthetic(
+    const std::vector<GroundTruth>& gt, cv::Size image, float min_visible = 0.5f);
+
 struct TrackingSummary {
     int frames = 0;
     int truth = 0;           ///< ground-truth objects summed over frames (excl. ignored)

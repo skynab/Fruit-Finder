@@ -34,12 +34,21 @@ eval: 0
 oracle_noise: 0
 oracle_miss: 0
 oracle_fp: 0
+oracle_latency_ms: 0
 
 # Tracking
 # track: 1 = run the multi-object tracker on the detections
 track: 0
 # tracks_csv: write confirmed tracks per frame to this CSV ("" = off)
 tracks_csv: ""
+
+# High-rate pipeline
+# async: 1 = threaded pipeline (capture / tracking with template refinement / detector thread)
+async: 0
+# detect_hz: cap on the detector rate in async mode (0 = as fast as it can)
+detect_hz: 0
+# preload: read this many frames into memory before starting (0 = off)
+preload: 0
 
 # Processing / output
 # mono: 1 = convert to 8-bit grayscale (what OptiTrack cameras deliver)

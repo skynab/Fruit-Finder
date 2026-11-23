@@ -1,6 +1,7 @@
 #include "fruitfinder/tracking/kalman.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace fruitfinder {
 
@@ -89,6 +90,46 @@ void BoxKalman::update(const cv::Rect2f& box) {
     x_[4] = std::max(1.0, x_[4]);
     x_[5] = std::max(1.0, x_[5]);
 }
+
+void BoxKalman::reanchor(const cv::Rect2f& box, double pos_noise_px, double size_noise_px) {
+    x_[0] = box.x + box.width / 2.0;
+    x_[1] = box.y + box.height / 2.0;
+    x_[4] = std::max(1.0, static_cast<double>(box.width));
+    x_[5] = std::max(1.0, static_cast<double>(box.height));
+    // Decouple the corrected components from the velocity and reset their uncertainty.
+    for (int i : {0, 1, 4, 5}) {
+        for (int j = 0; j < 6; ++j) {
+            P_(i, j) = 0.0;
+            P_(j, i) = 0.0;
+        }
+    }
+    P_(0, 0) = P_(1, 1) = pos_noise_px * pos_noise_px;
+    P_(4, 4) = P_(5, 5) = size_noise_px * size_noise_px;
+}
+
+void BoxKalman::updateCenter(const cv::Point2f& center, double noise_px) {
+    using Mat26 = cv::Matx<double, 2, 6>;
+    using Mat62 = cv::Matx<double, 6, 2>;
+    Mat26 H = Mat26::zeros();
+    H(0, 0) = 1;
+    H(1, 1) = 1;
+    const cv::Matx22d R(noise_px * noise_px, 0, 0, noise_px * noise_px);
+    const cv::Vec2d y(center.x - x_[0], center.y - x_[1]);
+    cv::Matx22d S = H * P_ * H.t() + R;
+    if (p_.maneuver_nis > 0.0) {
+        const double nis = y.dot(S.inv(cv::DECOMP_CHOLESKY) * y);
+        if (nis > p_.maneuver_nis) {
+            P_ *= nis / p_.maneuver_nis;
+            S = H * P_ * H.t() + R;
+        }
+    }
+    const Mat62 K = P_ * H.t() * S.inv(cv::DECOMP_CHOLESKY);
+    x_ += K * y;
+    const Mat6 I_KH = Mat6::eye() - K * H;
+    P_ = I_KH * P_ * I_KH.t() + K * R * K.t();
+}
+
+double BoxKalman::positionStd() const { return std::sqrt(std::max(P_(0, 0), P_(1, 1))); }
 
 cv::Rect2f BoxKalman::box() const {
     const double w = x_[4];

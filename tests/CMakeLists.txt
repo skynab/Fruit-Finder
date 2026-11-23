@@ -3,17 +3,20 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(fruitfinder_tests
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     test_app_config.cpp
+    test_concurrency.cpp
     test_core.cpp
     test_detection.cpp
     test_dnn.cpp
     test_fps_counter.cpp
     test_sources.cpp
     test_synthetic.cpp
+    test_pipeline.cpp
     test_tracking.cpp)
 target_link_libraries(fruitfinder_tests PRIVATE
     fruitfinder_core
     fruitfinder_detection
     fruitfinder_tracking
+    fruitfinder_pipeline
     fruitfinder_options
     GTest::gtest
     GTest::gtest_main)

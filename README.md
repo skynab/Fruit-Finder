@@ -6,7 +6,7 @@ first and designed to scale to high-frame-rate tracking with OptiTrack's Camera 
 
 See [PLAN.md](PLAN.md) for the architecture and phased roadmap.
 
-**Status:** Phase 3 — frame sources, viewer, recording, fruit detectors (classical colour/shape and YOLOX), and multi-object tracking.
+**Status:** Phase 5 — frame sources, viewer, recording, fruit detectors (classical colour/shape and YOLOX), multi-object tracking, and a threaded high-rate pipeline.
 
 ## Platforms
 
@@ -136,6 +136,41 @@ on a synthetic source it also prints MOTA, IDF1, ID switches and centre error.
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=oracle --oracle_noise=1 --track --eval --headless --speed=0 --frames=1000
 ```
 
+### High-rate pipeline (`--async`)
+
+`--async` runs three threads: capture → tracking → detector. The tracking thread
+handles **every** frame: it predicts each fruit and refines its position by grayscale
+template matching (with drift correction). The detector runs on its own thread on the
+newest frame, at whatever rate it manages. Its late results are matched against where
+each track was *at the detection frame's time*. New tracks are "caught up" through the
+recent frames, so they start at the fruit's current position. Capture never waits on
+tracking (live sources drop frames if tracking falls behind; files are lossless).
+
+```powershell
+# 500 fps grayscale, a 35 ms detector emulated by the oracle, real time
+.\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --preload=500 --detector=oracle --oracle_latency=35 --async --eval
+# 240 fps colour with the classical detector
+.\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/tracking_thrown_240.yaml --preload=480 --detector=classical --async
+```
+
+| Option | Meaning |
+|---|---|
+| `--async` | threaded pipeline (needs a detector) |
+| `--detect_hz=N` | cap the detector rate |
+| `--preload=N` | read N frames into memory first, so the renderer/disk is not what's measured |
+| `--oracle_latency=MS` | make the oracle detector take this long (emulates a real network) |
+
+At the end it prints frame/detector latency percentiles, rates, drops and the template
+match success rate. In the viewer, only q / o / g / h work in async mode.
+
+Micro-benchmarks and a deterministic latency simulation:
+
+```powershell
+.\build\msvc-release\fruitfinder_bench.exe                     # refine, Kalman, assignment, ring
+.\build\msvc-release\fruitfinder_bench.exe highrate config/scenes/highspeed_mono.yaml 500 17 17
+#   args: scene, frames, detector latency (frames), detector period (frames), [scale], [trace object id]
+```
+
 ### Other options
 
 | Option | Meaning |
@@ -213,7 +248,10 @@ src/core/              frame type, clock, FPS counter, pacer, logging
 src/sources/           webcam, video, image folder, replay, synthetic sources
 src/io/                recorder
 src/detection/         fruit classes, classical + DNN + oracle detectors, evaluation
-src/tracking/          Kalman filter, Hungarian assignment, tracker, tracking metrics
+src/tracking/          Kalman filter, Hungarian assignment, template refinement, tracker, metrics
+src/pipeline/          threaded capture / tracking / detector pipeline
+src/platform/          per-OS thread priority and naming
+bench/                 micro-benchmarks and the high-rate tracking simulation
 src/viz/               viewer window and overlays
 src/app/               the fruitfinder executable and its config
 config/                app config, fruit catalog, model configs, synthetic scenes
