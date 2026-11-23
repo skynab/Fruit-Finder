@@ -510,6 +510,18 @@ other OSes in two ways:
 flow through the tracker with no drops on Windows; a session is recorded on Windows and
 replays identically on all three OSes.
 
+**Status: partly done.**
+- Done: raw recording format (`frames.bin`) written on a background thread with
+  recycled buffers and drop counting; raw replay with seeking and truncated-file
+  recovery; `--record` in async mode. Measured (1280×1024 mono): raw keeps up with
+  500 fps (queueing at ~2300 fps), raw replay ~690 fps; PNG ~30 fps.
+- Written, **not compiled or tested** (no SDK/camera here): `OptiTrackSource`
+  (`optitrack[:SERIAL]`): grayscale/MJPEG mode, frame rate, exposure, IR LEDs, filter
+  switch, hardware frame ids/timestamps, drop detection from frame-id gaps. CMake finds
+  the SDK via `OPTITRACK_CAMERASDK_DIR`. A stub keeps other builds working.
+- Not done: multi-camera sync (SDK frame groups), the network frame source for
+  Linux/macOS, verifying against the real SDK and cameras.
+
 ### Phase 7 — Multi-camera 3D (optional, depends on goals)
 - Calibration: export the camera calibration from Motive, or calibrate ourselves with
   OpenCV (checkerboard/ChArUco, `stereoCalibrate` / multi-view bundle adjustment).
@@ -591,5 +603,6 @@ replays identically on all three OSes.
    check with real fruit in front of the webcam).
 5. ~~Phase 3 tracking v1~~ (done on Windows; check with real fruit on the webcam).
 6. ~~Phase 5 high-rate architecture~~ (done on Windows).
-7. Next: raw recording format + Phase 6 OptiTrack source (needs the cameras/SDK), or
-   Phase 4 custom detector (needs labelled data and ideally a GPU for training).
+7. Phase 6: ~~raw recording~~ done; OptiTrack source written but untested — compile and
+   run it against the installed Camera SDK and a camera; then multi-camera sync.
+8. Phase 4 custom detector (needs labelled data and ideally a GPU for training).

@@ -57,6 +57,8 @@ const char* toString(SourceSpec::Kind kind) {
             return "replay";
         case SourceSpec::Kind::Synthetic:
             return "synthetic";
+        case SourceSpec::Kind::OptiTrack:
+            return "optitrack";
     }
     return "?";
 }
@@ -83,6 +85,7 @@ std::optional<SourceSpec> parseSourceSpec(std::string_view text) {
         {"images", SourceSpec::Kind::Images, true},
         {"replay", SourceSpec::Kind::Replay, true},
         {"synthetic", SourceSpec::Kind::Synthetic, false},
+        {"optitrack", SourceSpec::Kind::OptiTrack, false},
     };
     for (const auto& p : kPrefixes) {
         if (head == p.name) {
@@ -91,8 +94,10 @@ std::optional<SourceSpec> parseSourceSpec(std::string_view text) {
                          std::string(p.name) + ":path");
                 return std::nullopt;
             }
-            if (p.kind == SourceSpec::Kind::Webcam && !tail.empty() && !allDigits(tail)) {
-                logError("webcam source takes a camera index, e.g. webcam:0");
+            if ((p.kind == SourceSpec::Kind::Webcam || p.kind == SourceSpec::Kind::OptiTrack) &&
+                !tail.empty() && !allDigits(tail)) {
+                logError(std::string(p.name) + " source takes a number, e.g. " +
+                         std::string(p.name) + ":0");
                 return std::nullopt;
             }
             std::string arg(tail);
@@ -142,6 +147,11 @@ FrameSourcePtr makeSource(const SourceSpec& spec, const SourceOptions& opts) {
                 scene = std::move(*loaded);
             }
             return std::make_unique<SyntheticSource>(std::move(scene), opts.ground_truth_csv);
+        }
+        case SourceSpec::Kind::OptiTrack: {
+            OptiTrackOptions o = opts.optitrack;
+            o.serial = spec.arg.empty() ? 0 : std::stoi(spec.arg);
+            return std::make_unique<OptiTrackSource>(o);
         }
     }
     return nullptr;

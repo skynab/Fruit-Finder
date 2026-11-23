@@ -41,6 +41,10 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "width", cfg.width);
         readInto(root, "height", cfg.height);
         readInto(root, "camera_fps", cfg.camera_fps);
+        readInto(root, "optitrack_exposure", cfg.optitrack_exposure);
+        readInto(root, "optitrack_ir", cfg.optitrack_ir);
+        readInto(root, "optitrack_ir_filter", cfg.optitrack_ir_filter);
+        readInto(root, "optitrack_mjpeg", cfg.optitrack_mjpeg);
         readInto(root, "images_fps", cfg.images_fps);
         readInto(root, "speed", cfg.speed);
         readInto(root, "loop", cfg.loop);
@@ -59,6 +63,7 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "mono", cfg.mono);
         readInto(root, "record", cfg.record);
         readInto(root, "record_dir", cfg.record_dir);
+        readInto(root, "record_format", cfg.record_format);
         readInto(root, "ground_truth", cfg.ground_truth);
         readInto(root, "frames", cfg.frames);
         readInto(root, "headless", cfg.headless);

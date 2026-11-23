@@ -80,6 +80,23 @@ TEST(SourceSpec, GuessesFromBareValues) {
               SourceSpec::Kind::Video);
 }
 
+TEST(SourceSpec, OptiTrack) {
+    auto s = parseSourceSpec("optitrack:12345");
+    ASSERT_TRUE(s);
+    EXPECT_EQ(s->kind, SourceSpec::Kind::OptiTrack);
+    EXPECT_EQ(s->arg, "12345");
+    EXPECT_EQ(parseSourceSpec("optitrack")->kind, SourceSpec::Kind::OptiTrack);
+    EXPECT_FALSE(parseSourceSpec("optitrack:front"));
+    if (!optiTrackAvailable()) {
+        // Builds without the Camera SDK fail cleanly with an explanation.
+        auto src = makeSource(*s, {});
+        ASSERT_NE(src, nullptr);
+        EXPECT_FALSE(src->open());
+        EXPECT_TRUE(src->isLive());
+        EXPECT_EQ(src->format(), PixelFormat::Mono8);
+    }
+}
+
 TEST(SourceSpec, BackendNames) {
     EXPECT_EQ(parseCaptureBackend("any"), cv::CAP_ANY);
     EXPECT_EQ(parseCaptureBackend("v4l2"), cv::CAP_V4L2);
@@ -144,7 +161,9 @@ TEST(ImageSequenceSource, FailsOnEmptyFolder) {
 
 // ---------------------------------------------------------------- recording / replay
 
-TEST(Recording, RoundTripIsExact) {
+class RecordingRoundTrip : public ::testing::TestWithParam<RecordingFormat> {};
+
+TEST_P(RecordingRoundTrip, ColourIsExact) {
     test::TempDir tmp;
     const fs::path dir = tmp.path() / "rec";
 
@@ -156,19 +175,21 @@ TEST(Recording, RoundTripIsExact) {
     ASSERT_TRUE(src.open());
 
     std::vector<Frame> original;
-    {
-        Recorder rec;
-        ASSERT_TRUE(rec.open(dir, {src.resolution(), src.format(), src.nominalFps(),
-                                   src.describe()}));
-        Frame f;
-        while (src.read(f)) {
-            f.id += 1000;  // make sure ids are carried, not re-numbered
-            f.camera = 3;
-            ASSERT_TRUE(rec.write(f));
-            original.push_back(f);
-        }
-        EXPECT_EQ(rec.framesWritten(), 12);
+    Recorder rec;
+    RecordingInfo info{src.resolution(), src.format(), src.nominalFps(), src.describe()};
+    info.image_format = GetParam();
+    ASSERT_TRUE(rec.open(dir, info));
+    Frame f;
+    while (src.read(f)) {
+        f.id += 1000;  // make sure ids are carried, not re-numbered
+        f.camera = 3;
+        ASSERT_TRUE(rec.write(f));
+        original.push_back(f);
     }
+    rec.close();
+    EXPECT_EQ(rec.framesWritten(), 12);
+    EXPECT_EQ(rec.framesDropped(), 0);
+    EXPECT_EQ(fs::exists(dir / "frames.bin"), GetParam() == RecordingFormat::Raw);
 
     ReplaySource replay(dir);
     ASSERT_TRUE(replay.open());
@@ -176,8 +197,8 @@ TEST(Recording, RoundTripIsExact) {
     EXPECT_EQ(replay.format(), PixelFormat::BGR8);
     EXPECT_EQ(replay.resolution(), cv::Size(scene.width, scene.height));
     EXPECT_DOUBLE_EQ(replay.nominalFps(), 240.0);
+    EXPECT_EQ(replay.info().image_format, GetParam());
 
-    Frame f;
     for (const Frame& o : original) {
         ASSERT_TRUE(replay.read(f));
         EXPECT_EQ(f.id, o.id);
@@ -190,9 +211,10 @@ TEST(Recording, RoundTripIsExact) {
     ASSERT_TRUE(replay.seek(5));
     ASSERT_TRUE(replay.read(f));
     EXPECT_EQ(f.t_ns, original[5].t_ns);
+    EXPECT_TRUE(sameImage(f.image, original[5].image));
 }
 
-TEST(Recording, MonoRoundTrip) {
+TEST_P(RecordingRoundTrip, MonoIsExact) {
     test::TempDir tmp;
     SynthScene scene = defaultScene();
     scene.format = PixelFormat::Mono8;
@@ -203,13 +225,14 @@ TEST(Recording, MonoRoundTrip) {
     std::vector<cv::Mat> imgs;
     {
         Recorder rec;
-        ASSERT_TRUE(rec.open(tmp.path() / "mono", {src.resolution(), PixelFormat::Mono8,
-                                                   src.nominalFps(), "test"}));
+        RecordingInfo info{src.resolution(), PixelFormat::Mono8, src.nominalFps(), "test"};
+        info.image_format = GetParam();
+        ASSERT_TRUE(rec.open(tmp.path() / "mono", info));
         while (src.read(f)) {
             ASSERT_TRUE(rec.write(f));
             imgs.push_back(f.image);
         }
-    }
+    }  // destructor flushes
     ReplaySource replay(tmp.path() / "mono");
     ASSERT_TRUE(replay.open());
     EXPECT_EQ(replay.format(), PixelFormat::Mono8);
@@ -218,6 +241,71 @@ TEST(Recording, MonoRoundTrip) {
         EXPECT_EQ(f.image.type(), CV_8UC1);
         EXPECT_TRUE(sameImage(f.image, img));
     }
+}
+
+INSTANTIATE_TEST_SUITE_P(Formats, RecordingRoundTrip,
+                         ::testing::Values(RecordingFormat::Raw, RecordingFormat::Png),
+                         [](const auto& info) { return std::string(toString(info.param)); });
+
+TEST(Recording, CallerMayReuseItsBufferImmediately) {
+    test::TempDir tmp;
+    Recorder rec;
+    ASSERT_TRUE(rec.open(tmp.path() / "rec", {{16, 8}, PixelFormat::Mono8, 100.0, "test"}));
+    Frame f;
+    f.format = PixelFormat::Mono8;
+    f.image = cv::Mat(8, 16, CV_8UC1);
+    for (int i = 0; i < 50; ++i) {
+        f.image.setTo(cv::Scalar(i));  // same buffer every time
+        f.id = static_cast<uint64_t>(i);
+        f.t_ns = i;
+        ASSERT_TRUE(rec.write(f));
+    }
+    rec.close();
+    ReplaySource replay(tmp.path() / "rec");
+    ASSERT_TRUE(replay.open());
+    for (int i = 0; i < 50; ++i) {
+        ASSERT_TRUE(replay.read(f));
+        EXPECT_EQ(f.image.at<uint8_t>(3, 3), i);
+    }
+}
+
+TEST(Recording, RawRejectsSizeChange) {
+    test::TempDir tmp;
+    Recorder rec;
+    ASSERT_TRUE(rec.open(tmp.path() / "rec", {{16, 8}, PixelFormat::Mono8, 30.0, "test"}));
+    Frame f;
+    f.format = PixelFormat::Mono8;
+    f.image = cv::Mat(8, 16, CV_8UC1, cv::Scalar(1));
+    EXPECT_TRUE(rec.write(f));
+    f.image = cv::Mat(10, 16, CV_8UC1, cv::Scalar(1));
+    EXPECT_FALSE(rec.write(f));
+}
+
+TEST(Recording, TruncatedRawRecordingKeepsCompleteFrames) {
+    test::TempDir tmp;
+    const fs::path dir = tmp.path() / "rec";
+    {
+        Recorder rec;
+        ASSERT_TRUE(rec.open(dir, {{16, 8}, PixelFormat::Mono8, 30.0, "test"}));
+        Frame f;
+        f.format = PixelFormat::Mono8;
+        for (int i = 0; i < 5; ++i) {
+            f.image = cv::Mat(8, 16, CV_8UC1, cv::Scalar(i));
+            f.t_ns = i;
+            ASSERT_TRUE(rec.write(f));
+        }
+    }
+    // Simulate a crash mid-frame: cut the last frame in half.
+    fs::resize_file(dir / "frames.bin", 16 * 8 * 4 + 50);
+    ReplaySource replay(dir);
+    ASSERT_TRUE(replay.open());
+    EXPECT_EQ(replay.frameCount(), 4);
+}
+
+TEST(Recording, FormatNames) {
+    EXPECT_EQ(parseRecordingFormat("raw"), RecordingFormat::Raw);
+    EXPECT_EQ(parseRecordingFormat("png"), RecordingFormat::Png);
+    EXPECT_FALSE(parseRecordingFormat("tiff").has_value());
 }
 
 TEST(Recording, RefusesToOverwrite) {

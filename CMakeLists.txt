@@ -25,10 +25,24 @@ if(FRUIT_WITH_OPTITRACK AND NOT WIN32)
     message(FATAL_ERROR
         "FRUIT_WITH_OPTITRACK requires Windows: the OptiTrack Camera SDK is Windows-only. "
         "On Linux/macOS, use recordings or a networked frame source instead (see PLAN.md).")
-elseif(FRUIT_WITH_OPTITRACK)
-    message(FATAL_ERROR
-        "FRUIT_WITH_OPTITRACK is not implemented yet (planned for Phase 6). "
-        "Configure with -DFRUIT_WITH_OPTITRACK=OFF.")
+endif()
+if(FRUIT_WITH_OPTITRACK)
+    # Point OPTITRACK_CAMERASDK_DIR (CMake variable or environment) at the SDK folder that
+    # contains include/cameralibrary.h and lib/. If the library has another name in your SDK
+    # version, set OPTITRACK_CAMERASDK_LIBRARY to the full path of the .lib directly.
+    set(OPTITRACK_CAMERASDK_DIR "$ENV{OPTITRACK_CAMERASDK_DIR}" CACHE PATH "OptiTrack Camera SDK folder")
+    find_path(OPTITRACK_CAMERASDK_INCLUDE_DIR cameralibrary.h
+        HINTS "${OPTITRACK_CAMERASDK_DIR}/include" "C:/Program Files/OptiTrack/CameraSDK/include")
+    find_library(OPTITRACK_CAMERASDK_LIBRARY
+        NAMES CameraLibrary2019x64S CameraLibrary2017x64S CameraLibrary2015x64S
+              cameralibrary2019x64S cameralibrary2017x64S CameraLibrary
+        HINTS "${OPTITRACK_CAMERASDK_DIR}/lib" "C:/Program Files/OptiTrack/CameraSDK/lib")
+    if(NOT OPTITRACK_CAMERASDK_INCLUDE_DIR OR NOT OPTITRACK_CAMERASDK_LIBRARY)
+        message(FATAL_ERROR
+            "OptiTrack Camera SDK not found. Set OPTITRACK_CAMERASDK_DIR to the SDK folder "
+            "(with include/cameralibrary.h), or OPTITRACK_CAMERASDK_LIBRARY to its .lib.")
+    endif()
+    message(STATUS "OptiTrack Camera SDK: ${OPTITRACK_CAMERASDK_LIBRARY}")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -60,6 +74,7 @@ add_library(fruitfinder_core
     src/io/recording.cpp
     src/platform/thread_util.cpp
     src/sources/opencv_sources.cpp
+    $<IF:$<BOOL:${FRUIT_WITH_OPTITRACK}>,src/sources/optitrack/optitrack_source.cpp,src/sources/optitrack/optitrack_stub.cpp>
     src/sources/preloaded_source.cpp
     src/sources/replay_source.cpp
     src/sources/source_factory.cpp
@@ -70,6 +85,12 @@ target_include_directories(fruitfinder_core PUBLIC
 target_link_libraries(fruitfinder_core
     PUBLIC opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio Threads::Threads
     PRIVATE fruitfinder_options)
+if(FRUIT_WITH_OPTITRACK)
+    # The SDK header is third-party code: include it as a system header so our warning
+    # flags (and warnings-as-errors) do not apply to it.
+    target_include_directories(fruitfinder_core SYSTEM PRIVATE "${OPTITRACK_CAMERASDK_INCLUDE_DIR}")
+    target_link_libraries(fruitfinder_core PRIVATE "${OPTITRACK_CAMERASDK_LIBRARY}")
+endif()
 
 # ---------------------------------------------------------------------------
 # Detection (fruit classes, classical + DNN detectors, evaluation)

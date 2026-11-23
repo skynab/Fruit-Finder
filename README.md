@@ -6,7 +6,7 @@ first and designed to scale to high-frame-rate tracking with OptiTrack's Camera 
 
 See [PLAN.md](PLAN.md) for the architecture and phased roadmap.
 
-**Status:** Phase 5 — frame sources, viewer, recording, fruit detectors (classical colour/shape and YOLOX), multi-object tracking, and a threaded high-rate pipeline.
+**Status:** Phase 6 in progress — frame sources, viewer, fast raw recording, fruit detectors (classical colour/shape and YOLOX), multi-object tracking, a threaded high-rate pipeline, and an (untested) OptiTrack camera source.
 
 ## Platforms
 
@@ -89,6 +89,7 @@ On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`). Run wi
 | `images:DIR` | `images:shots/` | Natural filename order; `--images_fps` (default 30) |
 | `replay:DIR` | `replay:recordings/rec_20261122_183210` | Exact original timestamps and frame ids |
 | `synthetic[:SCENE]` | `synthetic:config/scenes/highspeed_mono.yaml` | Generated fruit with exact ground truth |
+| `optitrack[:SERIAL]` | `optitrack:12345` | OptiTrack camera, 8-bit grayscale with hardware timestamps (Windows, needs the Camera SDK build; see below) |
 
 A bare path or number is guessed (number = webcam, folder with `recording.yaml` = replay,
 other folder = images, `.yaml` = synthetic scene, other file = video).
@@ -136,6 +137,27 @@ on a synthetic source it also prints MOTA, IDF1, ID switches and centre error.
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=oracle --oracle_noise=1 --track --eval --headless --speed=0 --frames=1000
 ```
 
+### OptiTrack cameras
+
+Live capture from an OptiTrack camera uses the OptiTrack **Camera SDK** (Windows only,
+proprietary; check its license terms before distributing). Build with:
+
+```powershell
+cmake --preset msvc-release -DFRUIT_WITH_OPTITRACK=ON -DOPTITRACK_CAMERASDK_DIR="C:/Program Files/OptiTrack/CameraSDK"
+cmake --build --preset msvc-release
+.\build\msvc-release\fruitfinder.exe --source=optitrack --camera_fps=240 --detector=classical --async --record=recordings/ot1
+```
+
+Options: `--camera_fps`, `--optitrack_exposure`, `--optitrack_ir` (LED ring 0–15),
+`--optitrack_ir_filter` (IR-pass filter; default visible light on filter-switch models),
+`--optitrack_mjpeg`. Close Motive first: only one program can own the cameras.
+
+**Status: not yet tested.** The source (`src/sources/optitrack/optitrack_source.cpp`) is
+written against the Camera SDK's documented API but has never been compiled against a
+real SDK or run with a camera; small changes for the installed SDK version are likely.
+Without the SDK, `--source=optitrack` explains how to enable it. On Linux/macOS, record
+on Windows and replay the recording.
+
 ### High-rate pipeline (`--async`)
 
 `--async` runs three threads: capture → tracking → detector. The tracking thread
@@ -179,7 +201,8 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--speed=X` | Playback speed for file sources (`0` = as fast as possible) |
 | `--loop` | Restart file sources at the end |
 | `--mono` | Convert to 8-bit grayscale, like OptiTrack cameras |
-| `--record=DIR` | Record every frame into `DIR` |
+| `--record=DIR` | Record every frame into `DIR` (works in `--async` mode too) |
+| `--record_format=raw\|png` | `raw` (default): one `frames.bin`, fast enough for 500 fps; `png`: one image per frame, smaller but slow |
 | `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
 | `--ground_truth=FILE` | Synthetic sources: write per-frame ground truth CSV |
 | `--frames=N` | Stop after N frames |
@@ -232,13 +255,18 @@ Options: `-DFRAMES=N` (0 = full length), `-DSCENES="a;b"`, `-DAPP=path`, `-DOUT=
 
 ```
 rec_YYYYMMDD_HHMMSS/
-  recording.yaml   size, pixel format, nominal fps, source, frame count
+  recording.yaml   size, pixel format, nominal fps, source, image format, frame count
   frames.csv       index,frame_id,camera,t_ns,file
-  frames/00000000.png …   lossless 8-bit PNG
+  frames.bin       raw: all frames back to back (width x height x channels bytes each)
+  frames/00000000.png …   png: one lossless image per frame
 ```
 
-Recordings replay identically on any OS. PNG writing is too slow for live high-speed
-capture; a faster raw format is planned for the high-rate phases.
+Frames are written on a background thread, so recording does not slow capture down. If
+the writer cannot keep up, frames are dropped and the count is reported. Measured on the
+dev PC at 1280×1024 grayscale: raw keeps up with 500 fps (and replays at ~690 fps); PNG
+manages ~30 fps. Recordings replay identically on any OS. An interrupted raw recording
+keeps every fully written frame. To turn a raw recording into PNGs:
+`fruitfinder --source=replay:DIR --record=OUT --record_format=png --speed=0 --headless`.
 
 ## Layout
 

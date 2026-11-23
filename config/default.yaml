@@ -15,6 +15,15 @@ width: 0
 height: 0
 camera_fps: 0
 
+# OptiTrack cameras (source: "optitrack" or "optitrack:SERIAL"; camera_fps sets the rate)
+# optitrack_exposure / optitrack_ir: -1 = leave as is; optitrack_ir is the LED ring, 0-15
+optitrack_exposure: -1
+optitrack_ir: -1
+# optitrack_ir_filter: 1 = IR-pass filter (NIR only), 0 = visible light (filter-switch models)
+optitrack_ir_filter: 0
+# optitrack_mjpeg: 1 = MJPEG grayscale (less USB/Ethernet bandwidth)
+optitrack_mjpeg: 0
+
 # File-like sources (video, images, replay, synthetic)
 # images_fps: frame rate assumed for image folders
 images_fps: 30
@@ -57,6 +66,8 @@ mono: 0
 record: ""
 # record_dir: base folder for recordings started with the r key
 record_dir: "recordings"
+# record_format: raw (fast; one frames.bin) or png (one image per frame; slow)
+record_format: "raw"
 # ground_truth: synthetic sources write ground truth CSV here
 ground_truth: ""
 # frames: stop after N frames (0 = no limit)

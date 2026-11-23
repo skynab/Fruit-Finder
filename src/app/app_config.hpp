@@ -16,7 +16,13 @@ struct AppConfig {
     std::string backend = "any";
     int width = 0;
     int height = 0;
-    double camera_fps = 0.0;
+    double camera_fps = 0.0;       ///< also used as the OptiTrack frame rate
+
+    // OptiTrack (source optitrack[:SERIAL])
+    int optitrack_exposure = -1;   ///< camera exposure units; -1 = keep
+    int optitrack_ir = -1;         ///< IR LED intensity 0-15; -1 = keep
+    bool optitrack_ir_filter = false;  ///< IR-pass filter on (default: visible light)
+    bool optitrack_mjpeg = false;  ///< MJPEG instead of raw grayscale
 
     // File-like sources
     double images_fps = 30.0;
@@ -46,6 +52,7 @@ struct AppConfig {
     bool mono = false;             ///< convert every frame to Mono8 (simulates OptiTrack)
     std::string record;            ///< record from the start into this folder
     std::string record_dir = "recordings";  ///< base folder for the 'r' key
+    std::string record_format = "raw";      ///< raw (fast, frames.bin) or png (inspectable)
     std::string ground_truth;      ///< synthetic: write ground truth CSV here
     int64_t frames = 0;            ///< stop after N frames (0 = no limit)
     bool headless = false;

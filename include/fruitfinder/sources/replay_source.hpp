@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -9,8 +10,8 @@
 
 namespace fruitfinder {
 
-/// Plays back a recording made by Recorder, with the original frame ids, camera ids and
-/// timestamps.
+/// Plays back a recording made by Recorder (raw or PNG), with the original frame ids,
+/// camera ids and timestamps.
 class ReplaySource final : public IFrameSource {
 public:
     explicit ReplaySource(std::filesystem::path dir) : dir_(std::move(dir)) {}
@@ -46,6 +47,8 @@ private:
     RecordingInfo info_;
     std::vector<Entry> entries_;
     int64_t index_ = 0;
+    std::ifstream bin_;          // raw recordings: frames.bin
+    size_t frame_bytes_ = 0;
 };
 
 }  // namespace fruitfinder

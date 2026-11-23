@@ -35,6 +35,14 @@ bool ReplaySource::open() {
             return false;
         }
         info_.format = *pf;
+        const cv::FileNode img = fsr["image_format"];
+        const std::string img_fmt = img.empty() ? "png" : static_cast<std::string>(img);
+        const auto rf = parseRecordingFormat(img_fmt);
+        if (!rf) {
+            logError("Unknown image_format '" + img_fmt + "' in " + meta.string());
+            return false;
+        }
+        info_.image_format = *rf;
     } catch (const cv::Exception& e) {
         logError("Could not read " + meta.string() + ": " + e.what());
         return false;
@@ -76,6 +84,29 @@ bool ReplaySource::open() {
         logError("Recording has no frames: " + dir_.string());
         return false;
     }
+    if (info_.image_format == RecordingFormat::Raw) {
+        frame_bytes_ = static_cast<size_t>(info_.size.area()) * static_cast<size_t>(channels(info_.format));
+        bin_.close();
+        bin_.clear();
+        bin_.open(dir_ / "frames.bin", std::ios::in | std::ios::binary);
+        if (!bin_ || frame_bytes_ == 0) {
+            logError("Missing or unreadable frames.bin in " + dir_.string());
+            return false;
+        }
+        bin_.seekg(0, std::ios::end);
+        const auto total = static_cast<size_t>(bin_.tellg());
+        const size_t complete = total / frame_bytes_;
+        if (complete < entries_.size()) {
+            // An interrupted recording: keep the frames that were fully written.
+            logWarn(cv::format("frames.bin holds %zu complete frames, frames.csv lists %zu",
+                               complete, entries_.size()));
+            entries_.resize(complete);
+        }
+        if (entries_.empty()) {
+            logError("Recording has no complete frames: " + dir_.string());
+            return false;
+        }
+    }
     index_ = 0;
     return true;
 }
@@ -85,12 +116,26 @@ bool ReplaySource::read(Frame& out) {
         return false;
     }
     const Entry& e = entries_[static_cast<size_t>(index_)];
-    const cv::Mat img = cv::imread((dir_ / e.file).string(), cv::IMREAD_UNCHANGED);
-    if (img.empty() || img.depth() != CV_8U) {
-        logError("Could not read " + (dir_ / e.file).string());
-        return false;
+    if (info_.image_format == RecordingFormat::Raw) {
+        // Fresh buffer per frame, so callers may keep frames.
+        cv::Mat img(info_.size, matType(info_.format));
+        bin_.clear();
+        bin_.seekg(static_cast<std::streamoff>(index_) * static_cast<std::streamoff>(frame_bytes_));
+        bin_.read(reinterpret_cast<char*>(img.data), static_cast<std::streamsize>(frame_bytes_));
+        if (!bin_) {
+            logError(cv::format("Could not read frame %lld from frames.bin",
+                                static_cast<long long>(index_)));
+            return false;
+        }
+        out.image = img;
+    } else {
+        const cv::Mat img = cv::imread((dir_ / e.file).string(), cv::IMREAD_UNCHANGED);
+        if (img.empty() || img.depth() != CV_8U) {
+            logError("Could not read " + (dir_ / e.file).string());
+            return false;
+        }
+        convertImage(img, info_.format, out.image);
     }
-    convertImage(img, info_.format, out.image);
     out.format = info_.format;
     out.id = e.frame_id;
     out.camera = e.camera;
@@ -108,8 +153,8 @@ bool ReplaySource::seek(int64_t index) {
 }
 
 std::string ReplaySource::describe() const {
-    return cv::format("replay %s (%zu frames, from %s)", dir_.filename().string().c_str(),
-                      entries_.size(), info_.source.c_str());
+    return cv::format("replay %s (%zu %s frames, from %s)", dir_.filename().string().c_str(),
+                      entries_.size(), toString(info_.image_format), info_.source.c_str());
 }
 
 }  // namespace fruitfinder

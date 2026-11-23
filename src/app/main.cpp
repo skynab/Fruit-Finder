@@ -48,7 +48,11 @@ constexpr const char* kKeys =
     "{backend b      |  | webcam backend: any, msmf, dshow, v4l2, avfoundation}"
     "{width          |  | requested webcam width}"
     "{height         |  | requested webcam height}"
-    "{camera_fps     |  | requested webcam frame rate}"
+    "{camera_fps     |  | requested webcam / OptiTrack frame rate}"
+    "{optitrack_exposure |  | OptiTrack exposure (camera units)}"
+    "{optitrack_ir   |  | OptiTrack IR LED intensity 0-15 (0 = off)}"
+    "{optitrack_ir_filter |  | OptiTrack: use the IR-pass filter (default visible light)}"
+    "{optitrack_mjpeg |  | OptiTrack: MJPEG grayscale instead of raw}"
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
@@ -67,6 +71,7 @@ constexpr const char* kKeys =
     "{mono           |  | convert frames to 8-bit grayscale, like OptiTrack cameras}"
     "{record         |  | record every frame into this folder}"
     "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
+    "{record_format  |  | raw (fast, default) or png (one image per frame, slow)}"
     "{ground_truth   |  | synthetic sources: write ground truth CSV to this file}"
     "{frames n       |  | stop after this many frames}"
     "{headless       |  | run without a window}"
@@ -78,6 +83,10 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("width")) c.width = a.get<int>("width");
     if (a.has("height")) c.height = a.get<int>("height");
     if (a.has("camera_fps")) c.camera_fps = a.get<double>("camera_fps");
+    if (a.has("optitrack_exposure")) c.optitrack_exposure = a.get<int>("optitrack_exposure");
+    if (a.has("optitrack_ir")) c.optitrack_ir = a.get<int>("optitrack_ir");
+    if (a.has("optitrack_ir_filter")) c.optitrack_ir_filter = true;
+    if (a.has("optitrack_mjpeg")) c.optitrack_mjpeg = true;
     if (a.has("images_fps")) c.images_fps = a.get<double>("images_fps");
     if (a.has("speed")) c.speed = a.get<double>("speed");
     if (a.has("loop")) c.loop = true;
@@ -96,6 +105,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("mono")) c.mono = true;
     if (a.has("record")) c.record = a.get<std::string>("record");
     if (a.has("record_dir")) c.record_dir = a.get<std::string>("record_dir");
+    if (a.has("record_format")) c.record_format = a.get<std::string>("record_format");
     if (a.has("ground_truth")) c.ground_truth = a.get<std::string>("ground_truth");
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
@@ -147,6 +157,11 @@ int main(int argc, char** argv) {
     opts.camera.fps = cfg.camera_fps;
     opts.images_fps = cfg.images_fps;
     opts.ground_truth_csv = cfg.ground_truth;
+    opts.optitrack.fps = static_cast<int>(cfg.camera_fps);
+    opts.optitrack.exposure = cfg.optitrack_exposure;
+    opts.optitrack.ir_intensity = cfg.optitrack_ir;
+    opts.optitrack.ir_filter = cfg.optitrack_ir_filter;
+    opts.optitrack.mjpeg = cfg.optitrack_mjpeg;
 
     FrameSourcePtr source = makeSource(*spec, opts);
     if (!source) {
@@ -229,19 +244,12 @@ int main(int argc, char** argv) {
         tracks_out << "frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n";
     }
 
-    // ---------------------------------------------------------------- async pipeline
-    if (cfg.async) {
-        if (!detector) {
-            logError("--async needs a detector (e.g. --detector=classical)");
-            return 2;
-        }
-        if (!cfg.record.empty()) {
-            logWarn("--record is not supported with --async (PNG writing is too slow); ignoring");
-        }
-        return runAsync(cfg, *source, synthetic, *detector, tracks_out);
-    }
-
     // ---------------------------------------------------------------- recording
+    const auto record_format = parseRecordingFormat(cfg.record_format);
+    if (!record_format) {
+        logError("Unknown --record_format '" + cfg.record_format + "' (use raw or png)");
+        return 2;
+    }
     Recorder recorder;
     const auto startRecording = [&](const std::string& dir) {
         RecordingInfo info;
@@ -249,16 +257,23 @@ int main(int argc, char** argv) {
         info.format = cfg.mono ? PixelFormat::Mono8 : source->format();
         info.nominal_fps = source->nominalFps();
         info.source = source->describe();
+        info.image_format = *record_format;
         if (recorder.open(dir, info)) {
-            logInfo("Recording to " + recorder.dir().string());
+            logInfo(cv::format("Recording (%s) to %s", toString(*record_format),
+                               recorder.dir().string().c_str()));
         }
     };
     const auto stopRecording = [&]() {
         if (recorder.isOpen()) {
             recorder.close();
-            logInfo(cv::format("Saved %lld frames to %s",
+            logInfo(cv::format("Saved %lld frames to %s%s",
                                static_cast<long long>(recorder.framesWritten()),
-                               recorder.dir().string().c_str()));
+                               recorder.dir().string().c_str(),
+                               recorder.framesDropped() > 0
+                                   ? cv::format(" (%lld dropped: writer too slow)",
+                                                static_cast<long long>(recorder.framesDropped()))
+                                         .c_str()
+                                   : ""));
         }
     };
     if (!cfg.record.empty()) {
@@ -266,6 +281,21 @@ int main(int argc, char** argv) {
         if (!recorder.isOpen()) {
             return 1;
         }
+    }
+
+    // ---------------------------------------------------------------- async pipeline
+    if (cfg.async) {
+        if (!detector) {
+            logError("--async needs a detector (e.g. --detector=classical)");
+            return 2;
+        }
+        if (cfg.mono && source->format() != PixelFormat::Mono8) {
+            logWarn("--mono is not applied in --async mode; use a Mono8 source");
+        }
+        const int rc = runAsync(cfg, *source, synthetic, *detector, tracks_out,
+                                recorder.isOpen() ? &recorder : nullptr);
+        stopRecording();
+        return rc;
     }
 
     // ---------------------------------------------------------------- main loop
