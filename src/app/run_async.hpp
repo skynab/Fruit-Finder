@@ -2,6 +2,7 @@
 
 #include "app_config.hpp"
 #include "fruitfinder/detection/detection.hpp"
+#include "fruitfinder/io/frame_stream.hpp"
 #include "fruitfinder/io/recording.hpp"
 #include "fruitfinder/output/track_output.hpp"
 #include "fruitfinder/sources/frame_source.hpp"
@@ -14,6 +15,7 @@ namespace fruitfinder {
 /// headless), writes track output / evaluation like the synchronous mode, and prints
 /// pipeline statistics at the end. Returns the process exit code.
 int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthetic,
-             IDetector& detector, TrackOutputs& outputs, Recorder* recorder);
+             IDetector& detector, TrackOutputs& outputs, Recorder* recorder,
+             FrameServer* server);
 
 }  // namespace fruitfinder

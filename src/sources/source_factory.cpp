@@ -5,6 +5,8 @@
 #include <system_error>
 
 #include "fruitfinder/core/log.hpp"
+#include "fruitfinder/platform/udp_socket.hpp"
+#include "fruitfinder/sources/network_source.hpp"
 #include "fruitfinder/sources/replay_source.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
 
@@ -59,6 +61,8 @@ const char* toString(SourceSpec::Kind kind) {
             return "synthetic";
         case SourceSpec::Kind::OptiTrack:
             return "optitrack";
+        case SourceSpec::Kind::Network:
+            return "net";
     }
     return "?";
 }
@@ -86,10 +90,11 @@ std::optional<SourceSpec> parseSourceSpec(std::string_view text) {
         {"replay", SourceSpec::Kind::Replay, true},
         {"synthetic", SourceSpec::Kind::Synthetic, false},
         {"optitrack", SourceSpec::Kind::OptiTrack, false},
+        {"net", SourceSpec::Kind::Network, true},
     };
     for (const auto& p : kPrefixes) {
         if (head == p.name) {
-            if (p.needs_arg && tail.empty()) {
+            if (p.needs_arg && tail.empty() && p.kind != SourceSpec::Kind::Network) {
                 logError(std::string(p.name) + " source needs a path, e.g. " +
                          std::string(p.name) + ":path");
                 return std::nullopt;
@@ -99,6 +104,13 @@ std::optional<SourceSpec> parseSourceSpec(std::string_view text) {
                 logError(std::string(p.name) + " source takes a number, e.g. " +
                          std::string(p.name) + ":0");
                 return std::nullopt;
+            }
+            if (p.kind == SourceSpec::Kind::Network) {
+                const auto hp = platform::parseHostPort(tail);
+                if (!hp || hp->host.empty()) {
+                    logError("net source needs HOST:PORT, e.g. net:192.168.1.20:9871");
+                    return std::nullopt;
+                }
             }
             std::string arg(tail);
             if (p.kind == SourceSpec::Kind::Webcam && arg.empty()) {
@@ -111,7 +123,8 @@ std::optional<SourceSpec> parseSourceSpec(std::string_view text) {
         return guessed;
     }
     logError("Unrecognised source '" + std::string(text) +
-             "' (use webcam:N, video:PATH, images:DIR, replay:DIR or synthetic[:SCENE])");
+             "' (use webcam:N, video:PATH, images:DIR, replay:DIR, synthetic[:SCENE], optitrack[:SERIAL] "
+             "or net:HOST:PORT)");
     return std::nullopt;
 }
 
@@ -152,6 +165,16 @@ FrameSourcePtr makeSource(const SourceSpec& spec, const SourceOptions& opts) {
             OptiTrackOptions o = opts.optitrack;
             o.serial = spec.arg.empty() ? 0 : std::stoi(spec.arg);
             return std::make_unique<OptiTrackSource>(o);
+        }
+        case SourceSpec::Kind::Network: {
+            const auto hp = platform::parseHostPort(spec.arg);
+            if (!hp) {
+                return nullptr;
+            }
+            NetworkSourceOptions o = opts.network;
+            o.host = hp->host;
+            o.port = hp->port;
+            return std::make_unique<NetworkSource>(o);
         }
     }
     return nullptr;

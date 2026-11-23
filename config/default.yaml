@@ -74,6 +74,9 @@ record: ""
 record_dir: "recordings"
 # record_format: raw (fast; one frames.bin) or png (one image per frame; slow)
 record_format: "raw"
+# serve: stream every frame over TCP to one client (fruitfinder --source=net:HOST:PORT
+# on another machine). PORT, or HOST:PORT to listen on one interface ("" = off)
+serve: ""
 # ground_truth: synthetic sources write ground truth CSV here
 ground_truth: ""
 # frames: stop after N frames (0 = no limit)

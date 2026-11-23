@@ -56,6 +56,7 @@ struct AppConfig {
     std::string record;            ///< record from the start into this folder
     std::string record_dir = "recordings";  ///< base folder for the 'r' key
     std::string record_format = "raw";      ///< raw (fast, frames.bin) or png (inspectable)
+    std::string serve;             ///< stream frames to a client: PORT or HOST:PORT to listen on
     std::string ground_truth;      ///< synthetic: write ground truth CSV here
     int64_t frames = 0;            ///< stop after N frames (0 = no limit)
     bool headless = false;

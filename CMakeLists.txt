@@ -71,9 +71,12 @@ add_library(fruitfinder_core
     src/core/frame_pool.cpp
     src/core/log.cpp
     src/core/pacer.cpp
+    src/io/frame_stream.cpp
     src/io/recording.cpp
     src/platform/thread_util.cpp
+    src/platform/tcp_socket.cpp
     src/platform/udp_socket.cpp
+    src/sources/network_source.cpp
     src/sources/opencv_sources.cpp
     $<IF:$<BOOL:${FRUIT_WITH_OPTITRACK}>,src/sources/optitrack/optitrack_source.cpp,src/sources/optitrack/optitrack_stub.cpp>
     src/sources/preloaded_source.cpp

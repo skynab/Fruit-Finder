@@ -1,10 +1,10 @@
 #include "fruitfinder/output/track_output.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstring>
 
+#include "fruitfinder/core/byte_io.hpp"
 #include "fruitfinder/core/log.hpp"
 
 namespace fruitfinder {
@@ -29,46 +29,6 @@ namespace {
 
 constexpr std::byte kMagic[4] = {std::byte{'F'}, std::byte{'F'}, std::byte{'T'}, std::byte{'K'}};
 
-class Writer {
-public:
-    explicit Writer(std::vector<std::byte>& buf) : buf_(buf) {}
-    void u8(uint8_t v) { buf_.push_back(static_cast<std::byte>(v)); }
-    void u16(uint16_t v) { put(v, 2); }
-    void u32(uint32_t v) { put(v, 4); }
-    void u64(uint64_t v) { put(v, 8); }
-    void f32(float v) { u32(std::bit_cast<uint32_t>(v)); }
-
-private:
-    void put(uint64_t v, int bytes) {
-        for (int i = 0; i < bytes; ++i) {
-            buf_.push_back(static_cast<std::byte>((v >> (8 * i)) & 0xFFu));
-        }
-    }
-    std::vector<std::byte>& buf_;
-};
-
-class Reader {
-public:
-    explicit Reader(std::span<const std::byte> data) : data_(data) {}
-    uint8_t u8() { return static_cast<uint8_t>(get(1)); }
-    uint16_t u16() { return static_cast<uint16_t>(get(2)); }
-    uint32_t u32() { return static_cast<uint32_t>(get(4)); }
-    uint64_t u64() { return get(8); }
-    float f32() { return std::bit_cast<float>(u32()); }
-
-private:
-    uint64_t get(int bytes) {
-        uint64_t v = 0;
-        for (int i = 0; i < bytes; ++i) {
-            v |= static_cast<uint64_t>(data_[pos_ + static_cast<size_t>(i)]) << (8 * i);
-        }
-        pos_ += static_cast<size_t>(bytes);
-        return v;
-    }
-    std::span<const std::byte> data_;
-    size_t pos_ = 0;
-};
-
 uint16_t clampU16(int v) { return static_cast<uint16_t>(std::clamp(v, 0, 65535)); }
 
 }  // namespace
@@ -85,7 +45,7 @@ std::vector<std::vector<std::byte>> encodeTrackPackets(const TrackFrame& frame, 
         auto& buf = out[p];
         buf.reserve(kTrackPacketHeaderBytes + count * kTrackPacketRecordBytes);
         buf.insert(buf.end(), std::begin(kMagic), std::end(kMagic));
-        Writer w(buf);
+        ByteWriter w(buf);
         w.u8(kTrackPacketVersion);
         w.u8(static_cast<uint8_t>(p));
         w.u8(static_cast<uint8_t>(sent_parts));
@@ -94,7 +54,7 @@ std::vector<std::vector<std::byte>> encodeTrackPackets(const TrackFrame& frame, 
         w.u16(clampU16(frame.image_size.width));
         w.u16(clampU16(frame.image_size.height));
         w.u64(frame.frame_id);
-        w.u64(static_cast<uint64_t>(frame.t_ns));
+        w.i64(frame.t_ns);
         for (size_t i = begin; i < begin + count; ++i) {
             const TrackRecord& r = frame.tracks[i];
             w.u32(r.id);
@@ -117,7 +77,7 @@ std::optional<TrackPacket> decodeTrackPacket(std::span<const std::byte> data) {
     if (data.size() < kTrackPacketHeaderBytes || std::memcmp(data.data(), kMagic, 4) != 0) {
         return std::nullopt;
     }
-    Reader r(data.subspan(4));
+    ByteReader r(data.subspan(4));
     if (r.u8() != kTrackPacketVersion) {
         return std::nullopt;
     }
@@ -133,7 +93,7 @@ std::optional<TrackPacket> decodeTrackPacket(std::span<const std::byte> data) {
     pkt.frame.image_size.width = r.u16();
     pkt.frame.image_size.height = r.u16();
     pkt.frame.frame_id = r.u64();
-    pkt.frame.t_ns = static_cast<int64_t>(r.u64());
+    pkt.frame.t_ns = r.i64();
     pkt.frame.tracks.resize(count);
     for (TrackRecord& t : pkt.frame.tracks) {
         t.id = r.u32();

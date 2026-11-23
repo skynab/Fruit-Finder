@@ -2,74 +2,19 @@
 
 #include <charconv>
 #include <cstring>
-#include <system_error>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <unistd.h>
-#endif
+#include "socket_common.hpp"
 
 namespace fruitfinder::platform {
 
 namespace {
 
-#if defined(_WIN32)
-using NativeSocket = SOCKET;
-using SockLen = int;
-constexpr NativeSocket kInvalid = INVALID_SOCKET;
-int lastSocketError() { return WSAGetLastError(); }
-void closeNative(NativeSocket s) { closesocket(s); }
-int pollOne(NativeSocket s, int timeout_ms) {
-    WSAPOLLFD p{};
-    p.fd = s;
-    p.events = POLLRDNORM;
-    return WSAPoll(&p, 1, timeout_ms);
-}
-/// Winsock needs WSAStartup once per process; done on first use, never cleaned up.
-bool ensureWinsock() {
-    static const bool ok = [] {
-        WSADATA data;
-        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
-    }();
-    return ok;
-}
-#else
-using NativeSocket = int;
-using SockLen = socklen_t;
-constexpr NativeSocket kInvalid = -1;
-int lastSocketError() { return errno; }
-void closeNative(NativeSocket s) { ::close(s); }
-int pollOne(NativeSocket s, int timeout_ms) {
-    pollfd p{};
-    p.fd = s;
-    p.events = POLLIN;
-    int r = 0;
-    do {
-        r = ::poll(&p, 1, timeout_ms);
-    } while (r < 0 && errno == EINTR);
-    return r;
-}
-bool ensureWinsock() { return true; }
-#endif
-
-std::string errorText(const char* what, int code) {
-    return std::string(what) + ": " + std::system_category().message(code);
-}
+using namespace detail;
+constexpr NativeSocket kInvalid = kInvalidSocket;
+void closeNative(NativeSocket s) { closeSocket(s); }
+int pollOne(NativeSocket s, int timeout_ms) { return pollSocket(s, kPollIn, timeout_ms); }
+bool ensureWinsock() { return ensureSockets(); }
+std::string errorText(const char* what, int code) { return socketErrorText(what, code); }
 
 }  // namespace
 

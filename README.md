@@ -90,6 +90,7 @@ On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`). Run wi
 | `replay:DIR` | `replay:recordings/rec_20261122_183210` | Exact original timestamps and frame ids |
 | `synthetic[:SCENE]` | `synthetic:config/scenes/highspeed_mono.yaml` | Generated fruit with exact ground truth |
 | `optitrack[:SERIAL]` | `optitrack:12345` | OptiTrack camera, 8-bit grayscale with hardware timestamps (Windows, needs the Camera SDK build; see below) |
+| `net:HOST:PORT` | `net:192.168.1.20:9871` | Live frames from `fruitfinder --serve=PORT` on another machine (see *Streaming frames between machines*) |
 
 A bare path or number is guessed (number = webcam, folder with `recording.yaml` = replay,
 other folder = images, `.yaml` = synthetic scene, other file = video).
@@ -206,7 +207,35 @@ Options: `--camera_fps`, `--optitrack_exposure`, `--optitrack_ir` (LED ring 0–
 written against the Camera SDK's documented API but has never been compiled against a
 real SDK or run with a camera; small changes for the installed SDK version are likely.
 Without the SDK, `--source=optitrack` explains how to enable it. On Linux/macOS, record
-on Windows and replay the recording.
+on Windows and replay the recording, or stream live frames (next section).
+
+### Streaming frames between machines (`--serve`, `net:`)
+
+The Camera SDK only runs on Windows. To process live OptiTrack frames on Linux or
+macOS (or on a second Windows PC), the capture PC serves its frames over TCP and the
+processing machine connects to it:
+
+```powershell
+# capture PC (Windows, cameras attached): no processing, just serve
+.\build\msvc-release\fruitfinder.exe --source=optitrack --camera_fps=240 --serve=9871 --headless
+# processing machine (any OS)
+./build/linux-release/fruitfinder --source=net:capture-pc:9871 --detector=classical --async
+```
+
+`--serve` works with any source and in both normal and `--async` mode, and can be
+combined with processing and `--record` on the capture PC. It serves one client at a
+time (a new connection replaces the old one). When the link or the client can't keep
+up, the server drops frames instead of slowing capture down; the receiver counts gaps
+in frame ids. Frame ids and timestamps are the capture PC's.
+
+Frames are sent raw, so plan the link for width × height × channels × fps: 1280×1024
+grayscale at 240 fps is ~315 MB/s, which needs 10 GbE (gigabit carries ~115 MB/s; at
+gigabit, use ≤ ~90 fps at that size, or a smaller camera window). The protocol is
+documented in [frame_stream.hpp](include/fruitfinder/io/frame_stream.hpp).
+
+Measured on the dev PC (both ends on one machine, loopback): 1280×720 colour at 240 fps
+(660 MB/s) received with the async pipeline and classical detector: 0 frames dropped by
+the client, latency p50 0.7 ms; raw transport peaks at ~590 fps of that size (1.6 GB/s).
 
 ### High-rate pipeline (`--async`)
 
@@ -323,12 +352,12 @@ keeps every fully written frame. To turn a raw recording into PNGs:
 ```
 include/fruitfinder/   public headers (core, sources, io, viz)
 src/core/              frame type, clock, FPS counter, pacer, logging
-src/sources/           webcam, video, image folder, replay, synthetic sources
-src/io/                recorder
+src/sources/           webcam, video, image folder, replay, synthetic, OptiTrack, network sources
+src/io/                recorder, frame stream server (TCP)
 src/detection/         fruit classes, classical + DNN + oracle detectors, evaluation
 src/tracking/          Kalman filter, Hungarian assignment, template refinement, tracker, metrics
 src/pipeline/          threaded capture / tracking / detector pipeline
-src/platform/          per-OS thread priority and naming, UDP socket
+src/platform/          per-OS thread priority and naming, UDP and TCP sockets
 src/output/            track output: CSV, JSON Lines, UDP (binary wire format)
 bench/                 micro-benchmarks and the high-rate tracking simulation
 src/tools/             fruitfinder_dataset (synthetic training data), fruitfinder_listen (track stream receiver)

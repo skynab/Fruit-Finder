@@ -11,6 +11,7 @@ add_executable(fruitfinder_tests
     test_fps_counter.cpp
     test_output.cpp
     test_sources.cpp
+    test_stream.cpp
     test_synthetic.cpp
     test_pipeline.cpp
     test_tracking.cpp)

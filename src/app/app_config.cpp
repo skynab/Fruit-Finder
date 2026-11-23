@@ -67,6 +67,7 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "record", cfg.record);
         readInto(root, "record_dir", cfg.record_dir);
         readInto(root, "record_format", cfg.record_format);
+        readInto(root, "serve", cfg.serve);
         readInto(root, "ground_truth", cfg.ground_truth);
         readInto(root, "frames", cfg.frames);
         readInto(root, "headless", cfg.headless);

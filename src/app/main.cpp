@@ -28,6 +28,7 @@
 #include "fruitfinder/detection/oracle_detector.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
+#include "fruitfinder/io/frame_stream.hpp"
 #include "fruitfinder/io/recording.hpp"
 #include "fruitfinder/output/track_output.hpp"
 #include "fruitfinder/platform/udp_socket.hpp"
@@ -46,7 +47,7 @@ namespace {
 constexpr const char* kKeys =
     "{help h usage ? |  | show this help}"
     "{config         |  | YAML config file with default settings}"
-    "{source s       |  | webcam[:N], video:PATH, images:DIR, replay:DIR, synthetic[:SCENE] (default webcam:0)}"
+    "{source s       |  | webcam[:N], video:PATH, images:DIR, replay:DIR, synthetic[:SCENE], optitrack[:SERIAL], net:HOST:PORT (default webcam:0)}"
     "{backend b      |  | webcam backend: any, msmf, dshow, v4l2, avfoundation}"
     "{width          |  | requested webcam width}"
     "{height         |  | requested webcam height}"
@@ -77,6 +78,7 @@ constexpr const char* kKeys =
     "{record         |  | record every frame into this folder}"
     "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
     "{record_format  |  | raw (fast, default) or png (one image per frame, slow)}"
+    "{serve          |  | stream frames over TCP: PORT or HOST:PORT to listen on (receive with --source=net:HOST:PORT)}"
     "{ground_truth   |  | synthetic sources: write ground truth CSV to this file}"
     "{frames n       |  | stop after this many frames}"
     "{headless       |  | run without a window}"
@@ -114,6 +116,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("record")) c.record = a.get<std::string>("record");
     if (a.has("record_dir")) c.record_dir = a.get<std::string>("record_dir");
     if (a.has("record_format")) c.record_format = a.get<std::string>("record_format");
+    if (a.has("serve")) c.serve = a.get<std::string>("serve");
     if (a.has("ground_truth")) c.ground_truth = a.get<std::string>("ground_truth");
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
@@ -323,6 +326,29 @@ int main(int argc, char** argv) {
         }
     }
 
+    // ---------------------------------------------------------------- frame server
+    FrameServer server;
+    if (!cfg.serve.empty()) {
+        // Accept "9871", ":9871" or "HOST:9871".
+        const std::string serve_spec =
+            cfg.serve.find(':') == std::string::npos ? ":" + cfg.serve : cfg.serve;
+        const auto hp = platform::parseHostPort(serve_spec);
+        if (!hp) {
+            logError("--serve must be PORT or HOST:PORT (got '" + cfg.serve + "')");
+            return 2;
+        }
+        StreamHello hello;
+        hello.size = source->resolution();
+        hello.format = cfg.mono ? PixelFormat::Mono8 : source->format();
+        hello.nominal_fps = source->nominalFps();
+        hello.description = source->describe();
+        if (!server.open(hp->port, hello, hp->host)) {
+            return 1;
+        }
+        logInfo(cv::format("Serving frames on TCP port %u (connect with --source=net:HOST:%u)",
+                           server.port(), server.port()));
+    }
+
     // ---------------------------------------------------------------- async pipeline
     if (cfg.async) {
         if (!detector) {
@@ -333,7 +359,8 @@ int main(int argc, char** argv) {
             logWarn("--mono is not applied in --async mode; use a Mono8 source");
         }
         const int rc = runAsync(cfg, *source, synthetic, *detector, outputs,
-                                recorder.isOpen() ? &recorder : nullptr);
+                                recorder.isOpen() ? &recorder : nullptr,
+                                server.isOpen() ? &server : nullptr);
         stopRecording();
         return rc;
     }
@@ -412,6 +439,9 @@ int main(int argc, char** argv) {
             source_fps.tick(frame.t_ns);
             if (recorder.isOpen()) {
                 recorder.write(frame);
+            }
+            if (server.isOpen()) {
+                server.send(frame);  // copies and queues; nothing happens without a client
             }
             if (detector) {
                 if (!detector->supports(frame.format) && !format_warned) {

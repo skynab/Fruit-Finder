@@ -21,7 +21,8 @@
 namespace fruitfinder {
 
 int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthetic,
-             IDetector& detector, TrackOutputs& outputs, Recorder* recorder) {
+             IDetector& detector, TrackOutputs& outputs, Recorder* recorder,
+             FrameServer* server) {
     PipelineConfig pc;
     pc.playback_speed = cfg.speed;
     pc.drop_when_full = source.isLive();  // files: lossless, so results are reproducible
@@ -44,6 +45,9 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     pipeline.setFrameCallback([&](const Frame& f, const Tracker& tracker) {
         if (recorder && recorder->isOpen()) {
             recorder->write(f);  // copies and queues; the disk work is on its own thread
+        }
+        if (server) {
+            server->send(f);  // likewise for the network
         }
         const auto active = tracker.activeTracks();
         if (!outputs.empty()) {

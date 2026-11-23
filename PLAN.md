@@ -538,8 +538,19 @@ replays identically on all three OSes.
   (`optitrack[:SERIAL]`): grayscale/MJPEG mode, frame rate, exposure, IR LEDs, filter
   switch, hardware frame ids/timestamps, drop detection from frame-id gaps. CMake finds
   the SDK via `OPTITRACK_CAMERASDK_DIR`. A stub keeps other builds working.
-- Not done: multi-camera sync (SDK frame groups), the network frame source for
-  Linux/macOS, verifying against the real SDK and cameras.
+- Done: live frame streaming between machines over TCP: `--serve=PORT` on the capture
+  side (any source, sync or async; one client at a time, newest wins; drops frames
+  rather than slowing capture) and `--source=net:HOST:PORT` on the processing side.
+  Portable non-blocking TCP socket; protocol v1 in `frame_stream.hpp`. Measured on
+  loopback: 1280×720 colour at 240 fps (660 MB/s) through the async pipeline with 0
+  client drops, latency p50 0.7 ms; transport alone ~590 fps (1.6 GB/s). Raw frames
+  only (no compression or ROI streaming yet).
+- Found and fixed while testing it: in `--async` mode, timestamps going backwards
+  (looped files, restarted streams) left old frames in the catch-up window forever,
+  draining the frame pool so nearly every frame was dropped. Drops are now reported
+  split into "queue full" and "no free frame buffer".
+- Not done: multi-camera sync (SDK frame groups), verifying against the real SDK and
+  cameras, and a real two-machine network test.
 
 ### Phase 7 — Multi-camera 3D (optional, depends on goals)
 - Calibration: export the camera calibration from Motive, or calibrate ourselves with
@@ -634,7 +645,7 @@ replays identically on all three OSes.
    check with real fruit in front of the webcam).
 5. ~~Phase 3 tracking v1~~ (done on Windows; check with real fruit on the webcam).
 6. ~~Phase 5 high-rate architecture~~ (done on Windows).
-7. Phase 6: ~~raw recording~~ done; OptiTrack source written but untested — compile and
+7. Phase 6: ~~raw recording~~ and ~~network frame streaming~~ done; OptiTrack source written but untested — compile and
    run it against the installed Camera SDK and a camera; then multi-camera sync.
 8. Phase 4: ~~data tooling~~ done; next: gather real images (Open Images + own footage),
    train on a GPU machine, export ONNX, measure per-class accuracy on real images.

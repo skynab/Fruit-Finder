@@ -7,6 +7,7 @@
 
 #include "fruitfinder/sources/frame_source.hpp"
 #include "fruitfinder/sources/opencv_sources.hpp"
+#include "fruitfinder/sources/network_source.hpp"
 #include "fruitfinder/sources/optitrack_source.hpp"
 
 namespace fruitfinder {
@@ -19,12 +20,13 @@ namespace fruitfinder {
 ///   replay:DIR            recording made by Recorder
 ///   synthetic[:SCENE]     synthetic scene (built-in default, or a YAML scene file)
 ///   optitrack[:SERIAL]    OptiTrack camera (Windows builds with the Camera SDK)
+///   net:HOST:PORT         live frames from `fruitfinder --serve=PORT` on another machine
 ///
 /// A bare value is guessed: digits = webcam, a folder with recording.yaml = replay,
 /// another folder = images, a .yaml/.yml/.json file = synthetic scene, any other file =
 /// video.
 struct SourceSpec {
-    enum class Kind { Webcam, Video, Images, Replay, Synthetic, OptiTrack };
+    enum class Kind { Webcam, Video, Images, Replay, Synthetic, OptiTrack, Network };
     Kind kind = Kind::Webcam;
     std::string arg;  ///< camera index, path, or empty
 };
@@ -37,6 +39,7 @@ struct SourceOptions {
     double images_fps = 30.0;                      ///< frame rate for image folders
     std::filesystem::path ground_truth_csv;        ///< synthetic only
     OptiTrackOptions optitrack;                    ///< serial is taken from the spec
+    NetworkSourceOptions network;                  ///< host/port are taken from the spec
 };
 
 /// Create (but do not open) a source. Returns nullptr and logs on error.
