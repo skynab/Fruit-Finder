@@ -1,0 +1,495 @@
+# Fruit-Finder — Implementation Plan
+
+A C++ program that detects and tracks fruit (banana, apple, grape, blueberry, pineapple,
+watermelon, orange, lemon, strawberry, …) in video. It is built and tested on regular
+OpenCV video sources first, and designed from day one so the frame source can be replaced
+by OptiTrack's Camera SDK for high-frame-rate (240–1000+ fps) tracking.
+
+**Platforms:** Windows, Linux and macOS are all first-class targets. The whole pipeline
+(sources, detection, tracking, viewer, recording/replay, outputs) builds and runs on all
+three. The one exception is live OptiTrack capture: the Camera SDK is Windows-only, so on
+Linux/macOS OptiTrack data arrives through recordings or over the network (see Phase 6).
+
+---
+
+## 1. Guiding principles
+
+1. **Source-agnostic core.** Detection and tracking never know where frames come from.
+   Webcam, video file, recorded OptiTrack capture, and live OptiTrack cameras all go through
+   one `IFrameSource` interface.
+2. **Time is in seconds, never frames.** Every tracker parameter (track timeout, velocity
+   noise, coasting limit) uses real timestamps. This lets the same tracker run correctly
+   at 30 fps from a webcam and at 500 fps from a Prime camera, and copes with dropped frames.
+3. **Split the slow detector from the fast tracker.** A neural-net detector cannot run at
+   500 fps. The design (fully built in Phase 5) is:
+   - **Detector** runs asynchronously at whatever rate it can manage (10–60 Hz). It finds
+     fruit and their class.
+   - **Fast tracker** runs on *every* frame. It uses cheap local updates (small ROI search,
+     Kalman prediction) to keep positions current between detections.
+4. **Grayscale is a first-class input.** Most OptiTrack cameras are monochrome and sense
+   near-infrared (NIR) light. Color cues that work on a webcam (yellow = banana) are gone
+   there. Every detector must have a grayscale path, and the color-based detector is only a
+   development stand-in.
+5. **Record everything, replay deterministically.** Any live capture can be saved with its
+   hardware timestamps and replayed through the exact same pipeline. That is how we debug
+   high-speed problems without the cameras attached.
+6. **Measure before optimizing.** Benchmarks and tracking metrics exist before the
+   high-speed work starts.
+7. **Portable by default, platform code at the edges.** Core code uses only standard C++20
+   and OpenCV. Anything OS-specific (camera SDKs, thread priority, GPU runtimes) sits behind
+   an interface in `src/platform/` or `src/sources/`, compiled per OS. CI builds and tests
+   all three OSes on every push, so portability breaks are caught right away.
+
+---
+
+## 2. Target architecture
+
+```
+                 ┌────────────────────────────────────────────────────────────┐
+                 │                       IFrameSource                         │
+                 │  OpenCvCaptureSource │ ImageSequenceSource │ ReplaySource  │
+                 │  SyntheticSource     │ OptiTrackSource (Camera SDK, Win)   │
+                 │  NetworkSource (frames streamed from a Windows capture PC) │
+                 └──────────────┬─────────────────────────────────────────────┘
+                                │ Frame {id, t_ns, cam, img (pooled), format}
+                                ▼
+                     SPSC ring buffer (per camera, fixed size, no allocation)
+                                │
+          ┌─────────────────────┼──────────────────────────────┐
+          │ every frame         │ latest frame only            │ decimated (~60 Hz)
+          ▼                     ▼ (drop old frames)            ▼
+ ┌─────────────────┐   ┌──────────────────┐           ┌─────────────────┐
+ │  FastTracker    │◄──│  IDetector       │           │ Viewer/overlay  │
+ │  KF predict +   │   │  (async thread)  │           └─────────────────┘
+ │  ROI refine +   │   │  Classical / DNN │
+ │  association    │   └──────────────────┘
+ └────────┬────────┘     detections timestamped with *capture* time
+          │ Track {id, class, pos, vel, box, confidence, state}
+          ▼
+ ┌─────────────────────────────────────────────┐
+ │ Outputs: CSV/JSON log, UDP stream, recorder │
+ └─────────────────────────────────────────────┘
+          │ (Phase 7, optional)
+          ▼
+   Multi-camera triangulation → 3D tracks
+```
+
+### Threads
+| Thread | Work | Rate |
+|---|---|---|
+| Capture (one per camera) | Pull frames from SDK/OpenCV, stamp, push to ring | Camera rate |
+| Fast tracker | Predict, ROI refine, merge detections, publish tracks | Camera rate |
+| Detector | Run detector on newest available frame | As fast as it can |
+| Viewer | Draw overlays, handle keys | ~60 Hz |
+| Output/recorder | Write logs, stream, save raw frames | Camera rate (buffered I/O) |
+
+In Phases 1–4 all of this runs on one thread in order (simple to debug). Phase 5 splits
+it apart.
+
+---
+
+## 3. Core data types (first draft)
+
+```cpp
+enum class PixelFormat { Mono8, BGR8 };
+
+struct Frame {
+    uint64_t    id;          // monotonically increasing per camera
+    int64_t     t_ns;        // capture timestamp (hardware timestamp when available)
+    int         camera;      // camera index
+    PixelFormat format;
+    cv::Mat     image;       // wraps a pooled buffer; no per-frame heap allocation
+};
+
+enum class FruitClass : uint8_t {
+    Banana, Apple, Orange, Lemon, Grape, Blueberry, Strawberry,
+    Pineapple, Watermelon, Pear, Unknown
+};
+
+struct Detection {
+    cv::Rect2f  box;         // pixels
+    FruitClass  cls;
+    float       score;       // 0..1
+    int64_t     t_ns;        // timestamp of the frame it came from
+    int         camera;
+};
+
+enum class TrackState { Tentative, Confirmed, Lost };
+
+struct Track {
+    uint32_t    id;
+    FruitClass  cls;          // majority vote over recent detections
+    TrackState  state;
+    cv::Point2f pos;          // box center, px
+    cv::Point2f vel;          // px/s
+    cv::Size2f  size;         // px
+    float       confidence;
+    int64_t     last_detected_ns;
+    int64_t     last_updated_ns;
+};
+
+class IFrameSource {
+public:
+    virtual ~IFrameSource() = default;
+    virtual bool open() = 0;
+    virtual bool read(Frame& out) = 0;     // blocking; false at end of stream / error
+    virtual double nominalFps() const = 0;
+    virtual cv::Size resolution() const = 0;
+    virtual PixelFormat format() const = 0;
+    virtual void close() = 0;
+};
+
+class IDetector {
+public:
+    virtual ~IDetector() = default;
+    virtual std::vector<Detection> detect(const Frame& f) = 0;
+    virtual bool supports(PixelFormat fmt) const = 0;
+};
+```
+
+### Fruit catalog (config, not code)
+A YAML file (read with `cv::FileStorage`, so no extra dependency) describes each class:
+physical size range in mm, shape prior (sphere / elongated / cluster), HSV ranges for the
+classical detector, and whether it is usually seen as a cluster (grapes, blueberries). This
+size prior also helps reject false detections once we know the camera's scale.
+
+---
+
+## 4. Repository layout
+
+```
+Fruit-Finder/
+├── CMakeLists.txt
+├── CMakePresets.json            # msvc-*, linux-*, macos-* (debug/release)
+├── vcpkg.json                   # opencv4 (per-OS features), gtest, optional onnxruntime
+├── .github/workflows/ci.yml     # build + test on windows / ubuntu / macos
+├── config/
+│   ├── default.yaml             # pipeline settings
+│   └── fruit_catalog.yaml
+├── include/fruitfinder/         # public headers (types, interfaces)
+├── src/
+│   ├── core/                    # Frame, buffer pool, ring buffer, clock, config
+│   ├── platform/                # thread priority/affinity, high-res sleep (win/linux/mac)
+│   ├── sources/                 # OpenCV, image-seq, replay, synthetic, network, optitrack/ (Win)
+│   ├── detection/               # classical/, dnn/
+│   ├── tracking/                # kalman, assignment (Hungarian), tracker, roi_refine
+│   ├── output/                  # csv/json writer, udp streamer, recorder
+│   ├── viz/                     # overlay drawing, viewer
+│   └── app/                     # main.cpp, CLI
+├── tests/                       # unit tests + synthetic tracking tests
+├── bench/                       # throughput / latency benchmarks
+├── models/                      # .onnx files (git-lfs or downloaded by script; not committed raw)
+├── training/                    # Python: dataset prep, training, ONNX export
+├── tools/                       # scripts: download models, convert recordings, eval
+└── docs/
+```
+
+`src/sources/optitrack/` is compiled only on Windows with `-DFRUIT_WITH_OPTITRACK=ON` and
+the Camera SDK found, so the project always builds on machines without it (and CMake
+stops with a clear message if the option is turned on elsewhere).
+
+---
+
+## 5. Toolchain and dependencies
+
+Same build on every OS: **CMake presets + Ninja + vcpkg manifest**. Only the compiler
+differs.
+
+| OS | Compiler | Preset | Camera backend (OpenCV) | GUI backend |
+|---|---|---|---|---|
+| Windows 10/11 x64 | MSVC (VS 2022/2026) | `msvc-*` | Media Foundation / DirectShow | Win32 |
+| Linux x64 (Ubuntu 22.04+) | GCC 12+ or Clang 15+ | `linux-*` | V4L2 | GTK 3 |
+| macOS 13+ (Apple Silicon and Intel) | Apple Clang (Xcode 15+) | `macos-*` | AVFoundation | Cocoa |
+
+Found on this machine: **Visual Studio Community 2026** (v18). CMake and Ninja are not on
+the regular PATH, but VS ships both. Use the **Developer PowerShell for VS** or open the
+folder in VS / VS Code with the CMake Tools extension.
+
+**Portability rules for the code:**
+- Standard C++20 only, limited to what all three standard libraries support. For example,
+  avoid `<format>` for now (older Apple Clang/libc++ versions lack it); use `cv::format`
+  or `snprintf`.
+- `std::filesystem` for paths; never hard-code `\` separators or drive letters.
+- `std::chrono::steady_clock` for timing (high resolution on all three).
+- Recording files use a documented little-endian layout, so recordings move between
+  machines.
+- OS-specific code only inside `src/platform/<os>/` or an optional frame source, behind an
+  interface, selected in CMake.
+- No compiler-specific extensions in core code; warnings on (`/W4` on MSVC,
+  `-Wall -Wextra -Wpedantic` on GCC/Clang) with the goal of zero warnings on all three.
+
+| Item | Choice | Notes |
+|---|---|---|
+| Language | C++20 | `std::span`, `std::jthread`, designated initializers |
+| Build | CMake ≥ 3.25 + Ninja, presets | VS-bundled CMake is fine |
+| Packages | vcpkg (manifest mode) | Uses the vcpkg bundled with VS 2026 (`VCPKG_ROOT` set by the Developer PowerShell) |
+| OpenCV | `opencv4` 4.14 via vcpkg, trimmed feature list (dnn, highgui, msmf, dshow, …) | Media Foundation reads MP4 on Windows; add `ffmpeg` only if needed. Add `contrib` later only if needed (e.g. CSRT tracker) |
+| Tests | GoogleTest | |
+| DNN runtime (Phase 4+) | OpenCV DNN first (CPU on every OS); ONNX Runtime later | ORT acceleration per OS: CUDA/TensorRT (Windows, Linux with NVIDIA GPU), DirectML (Windows), CoreML (macOS). No CUDA on macOS |
+| Camera SDK (Phase 6) | OptiTrack Camera SDK (Windows x64 only) | Point CMake at it with `OPTITRACK_CAMERASDK_DIR` |
+| Linux system packages | build tools + GTK build deps for vcpkg | e.g. `build-essential pkg-config autoconf automake libtool bison python3-jinja2` and X11/GL dev packages; exact list goes in the README once CI confirms it |
+| Training (Phase 4) | Python, separate venv in `training/` | Python 3.14 is installed; ML packages may lag new Python versions, so use 3.11/3.12 for training |
+
+---
+
+## 6. Phased plan
+
+Each phase ends with something runnable and a clear "done" check.
+
+### Phase 0 — Project skeleton and toolchain
+- Install vcpkg; add `vcpkg.json`, `CMakeLists.txt`, `CMakePresets.json`.
+- `.gitignore` (build/, out/, models/*.onnx, recordings/), `.clang-format`, README with
+  build steps.
+- GoogleTest wired up with one trivial test.
+- `fruitfinder` app opens the default webcam and shows frames with an FPS counter.
+- Presets for Windows, Linux and macOS; per-OS OpenCV features in `vcpkg.json`.
+- **GitHub Actions CI** (`windows-latest`, `ubuntu-latest`, `macos-latest`): configure,
+  build, run tests in headless mode. Cache vcpkg's binary output so OpenCV is not rebuilt
+  on every run (the first build takes ~45 min per OS).
+
+**Done when:** `cmake --preset <os>-release && cmake --build --preset <os>-release` works
+from a clean clone on all three OSes, the webcam window opens, `ctest` passes, and CI is
+green on all three.
+
+### Phase 1 — Core types, frame sources, viewer, recorder
+- Core types from §3, config loader (`default.yaml`), CLI (`--source webcam:0`,
+  `--source video:path.mp4`, `--source images:dir/`, `--source replay:dir/`,
+  `--source synthetic:scene.yaml`).
+- `OpenCvCaptureSource` (webcam + video file), `ImageSequenceSource`. Webcam backends:
+  MSMF/DirectShow (Windows), V4L2 (Linux), AVFoundation (macOS — the terminal or app must
+  be granted camera permission in System Settings). Video files: MSMF on Windows,
+  AVFoundation on macOS; Linux needs OpenCV's `ffmpeg` feature (or GStreamer), so add
+  `ffmpeg` to `vcpkg.json` for Linux in this phase.
+- Clock: steady-clock timestamps for webcam; file timestamps derived from frame index and
+  file FPS (or from `CAP_PROP_POS_MSEC`).
+- **Recorder + ReplaySource:** raw frames (lossless PNG or raw `.bin` blocks) plus
+  `timestamps.csv`. Replay can run "as fast as possible" or "real time".
+- **SyntheticSource:** draws moving fruit-like shapes (ellipses, elongated curved shapes,
+  clusters of small circles) with known ground-truth paths, at any simulated fps
+  (including 500+), in color or grayscale, with optional noise and motion blur. This is the
+  main test bed for tracking logic and high-rate behavior before real hardware.
+- Viewer: overlay drawing, pause/step/seek, toggle overlays, save snapshot.
+
+**Done when:** all sources play through the viewer; a webcam session can be recorded and
+replayed with identical timestamps; synthetic scenes write a ground-truth CSV.
+
+### Phase 2 — First detectors (get something on screen fast)
+Two quick detectors behind `IDetector`, both meant as starting points:
+
+1. **ClassicalDetector** (color + shape, BGR only):
+   HSV threshold per fruit from the catalog → morphology → contours → filter by area,
+   circularity, aspect ratio, convexity (bananas: elongated and curved; apples/oranges:
+   round; watermelon: large round/oval with stripe texture). Useful on a plain background,
+   not robust in clutter. Main value: exercises the pipeline end to end.
+2. **Pretrained COCO DNN detector** via OpenCV DNN (a YOLO-family model exported to
+   ONNX). COCO already has *banana, apple, orange* (plus broccoli/carrot), so three of the
+   targets work immediately with no training. Letterbox preprocessing, NMS, class mapping
+   to `FruitClass`.
+
+**Done when:** live webcam view shows labeled boxes for bananas/apples/oranges; detector
+timing is printed per frame.
+
+### Phase 3 — Tracking v1 (correct, not yet fast)
+- **Kalman filter** per track: state `[x, y, vx, vy, w, h]` (constant velocity first;
+  try constant acceleration for thrown fruit). Process noise scales with real `dt`.
+- **Association:** cost = 1 − IoU, combined with a Mahalanobis gate from the Kalman
+  covariance; solved with the Hungarian algorithm (small in-house implementation, tested).
+  Only same-class (or Unknown) matches.
+- **ByteTrack-style two pass:** match high-confidence detections first, then try
+  low-confidence ones against unmatched tracks. This helps with partly hidden fruit.
+- **Track lifecycle:** Tentative → Confirmed after N hits within T seconds → Lost
+  (coasting on prediction) → deleted after `max_coast_s`. All times in seconds.
+- **Class voting:** a track's class is the confidence-weighted majority of its recent
+  detections, so one wrong label doesn't flip it.
+- Outputs: per-frame CSV (`t, track_id, class, x, y, vx, vy, w, h, conf, state`),
+  trails drawn in the viewer.
+- **Evaluation tool:** compare tracks against synthetic ground truth (and later hand-labeled
+  clips) — ID switches, MOTA, IDF1, position RMSE. MOT-format export so external tools
+  (e.g. TrackEval) can also be used.
+
+**Done when:** unit tests cover the Kalman filter, Hungarian solver and lifecycle; synthetic
+scenes at 30 fps *and* 500 fps track with zero ID switches when objects don't overlap; real
+webcam tracking of a few fruit is stable.
+
+### Phase 4 — Custom detector for all target fruit
+- **Classes:** banana, apple, orange, lemon, grape (cluster), blueberry (single + cluster),
+  strawberry, pineapple, watermelon (whole and sliced?), pear — final list to be confirmed.
+- **Data:**
+  - Public: Open Images V7 has many fruit classes (banana, apple, grape, pineapple,
+    watermelon, strawberry, orange, lemon, pear, …). Blueberry coverage needs checking;
+    LVIS or our own photos may be needed.
+  - Own captures: record the real scene and real fruit with the actual cameras, then label
+    them (CVAT or Label Studio). Even a few hundred labeled frames from the target setup
+    help a lot.
+- **Training** (Python, `training/`): train a small, fast detector (YOLO-family nano/small
+  size or similar), export to ONNX with a fixed input size.
+  - **License check:** Ultralytics YOLO is AGPL-3.0. If that is a problem for how this
+    project will be shared or used, pick an Apache-licensed alternative (YOLOX, RT-DETR
+    implementations, NanoDet).
+- **Grayscale variant:** train a second model (or one model) on grayscale images with
+  augmentations that mimic NIR imagery (contrast/gamma changes, no hue cues), for the
+  OptiTrack path.
+- **Small fruit:** blueberries are ~10–15 mm. Example: a 1280-px-wide camera with a ~56°
+  field of view at 2 m sees ~1.7 mm per pixel, so a blueberry is ~7 px wide. Shrinking that
+  frame to a 640-px network input makes it ~3.5 px, which is too small. Options: tiled
+  inference, higher input resolution, cropping to a region of interest, or putting the
+  camera closer. We decide based on the real scene.
+- `DnnDetector` gets a backend switch: OpenCV DNN (CPU/CUDA) or ONNX Runtime.
+
+**Done when:** all target classes are detected on a held-out validation set with an agreed
+accuracy target (e.g. mAP@0.5 per class); grayscale model is evaluated separately; per-frame
+detector time is benchmarked on this machine.
+
+### Phase 5 — High-rate architecture
+- **Buffer pool + SPSC ring buffers:** preallocated frame buffers, no heap allocation in
+  the per-frame path; capture never blocks on processing (oldest frames dropped and counted
+  if the consumer falls behind).
+- **Async detector:** runs on its own thread on the newest frame. Results carry the
+  capture timestamp of the frame they came from.
+- **Latency compensation:** when a detection from time `t_k` arrives later, match it
+  against each track's *state at `t_k`* (tracks keep a short ring buffer of past states),
+  apply the correction there, and re-run the fast updates made since `t_k`. Start with the
+  simpler version (match against the current predicted state using a wider gate) and only
+  add replay if accuracy needs it.
+- **Fast per-frame refinement (between detections):** at high fps fruit move only a few
+  pixels per frame, so each track searches a small window around its prediction:
+  - Grayscale template match (`cv::matchTemplate`, normalized cross-correlation) with a
+    slowly updated template, **or**
+  - Sparse optical flow (`cv::calcOpticalFlowPyrLK`) on a few corner points inside the box,
+    **or**
+  - Blob centroid inside the window (when fruit contrast strongly with the background).
+  Pick per scene; benchmark all three. Target: well under 100 µs per track per frame.
+- **Benchmarks** (`bench/`): end-to-end per-frame latency, throughput, dropped frames,
+  CPU use. Run with SyntheticSource at 240 / 500 / 1000 fps and with replayed recordings.
+- **Platform layer** (`src/platform/`): raise capture/tracker thread priority and pin
+  threads to cores where the OS allows it — `SetThreadPriority`/`SetThreadAffinityMask`
+  on Windows, `pthread_setschedparam`/`pthread_setaffinity_np` on Linux, QoS classes on
+  macOS (macOS does not support hard core pinning). Each is best-effort and falls back to
+  normal priority, so nothing depends on admin/root rights.
+- Optional: GPU for the detector (CUDA on Windows/Linux, CoreML via ONNX Runtime on
+  macOS); a portable thread pool (or TBB) for refining many tracks in parallel. Avoid
+  OpenMP as a hard dependency because Apple Clang ships without it.
+
+**Budget reference:** 240 fps = 4.17 ms per frame, 500 fps = 2.0 ms, 1000 fps = 1.0 ms
+(per camera, everything on the fast path included).
+
+**Done when:** synthetic 500 fps grayscale stream runs in real time with no dropped frames
+while the detector runs at its own slower rate, and tracking accuracy matches the
+synchronous Phase 3 tracker.
+
+### Phase 6 — OptiTrack Camera SDK integration
+- `OptiTrackSource` implementing `IFrameSource`:
+  - Initialize the camera manager, enumerate cameras, choose by serial number from config.
+  - Set the video mode to **grayscale** (raw or MJPEG, depending on bandwidth and fps) —
+    *not* object/centroid mode, which only reports bright IR blobs.
+  - Configure frame rate, exposure, threshold, gain, IR LED ring on/off/intensity, and the
+    IR filter switch on models that have one (switching to visible light helps fruit
+    contrast).
+  - Copy (rasterize) each SDK frame into a pooled `cv::Mat`, use the hardware timestamp and
+    frame ID, detect dropped frames from gaps in frame IDs, release the SDK frame quickly.
+- **Multi-camera sync:** use the SDK's frame-sync / frame-group support so frames from
+  all cameras share one timestamp.
+- **Record + replay:** OptiTrack sessions saved in the Phase 1 replay format, so every
+  later algorithm change can be tested on real high-speed footage without the hardware.
+- **Practical notes:** Motive and the Camera SDK cannot control the cameras at the same
+  time — close Motive first. Short exposures at high fps need a lot of light; check motion
+  blur on real fruit early.
+- **Optional "marker mode":** small retroreflective markers stuck on fruit, tracked with the
+  camera's on-board object mode, give very cheap, very accurate positions. This is a great
+  **ground truth** source for measuring how accurate the markerless tracker is.
+
+Exact class and function names will be taken from the installed Camera SDK version's
+headers and samples when we get here.
+
+**Linux and macOS.** The Camera SDK only runs on Windows, so OptiTrack data reaches the
+other OSes in two ways:
+1. **Recordings** (already covered): capture on Windows, replay anywhere. Fine for
+   development and offline analysis.
+2. **Live, over the network:** a small `fruitfinder-capture` program on the Windows
+   machine pulls frames from the SDK and streams them (raw grayscale + timestamps, or ROI
+   crops) over a dedicated wired network link. A `NetworkSource` on Linux/macOS receives
+   them. Bandwidth check: 1280×1024 8-bit at 240 fps is ~315 MB/s, which is more than
+   gigabit Ethernet carries, so full frames need 10 GbE, a lower rate/resolution, MJPEG
+   compression, or ROI-only streaming. An alternative split is to run the fast tracker on
+   the Windows machine and stream only track results (tiny packets) to the other OS.
+   Which split is right depends on where the output is needed (open question).
+
+**Done when:** live grayscale frames from at least one OptiTrack camera at its full rate
+flow through the tracker with no drops on Windows; a session is recorded on Windows and
+replays identically on all three OSes.
+
+### Phase 7 — Multi-camera 3D (optional, depends on goals)
+- Calibration: export the camera calibration from Motive, or calibrate ourselves with
+  OpenCV (checkerboard/ChArUco, `stereoCalibrate` / multi-view bundle adjustment).
+- Match the same fruit across views (epipolar constraint + class + size), triangulate
+  (`cv::triangulatePoints`, or least squares for >2 cameras).
+- 3D Kalman tracker with fruit position in mm; size prior from the catalog to reject bad
+  matches.
+
+### Phase 8 — Outputs and integration
+- UDP stream of tracks (simple binary or JSON packets; OSC if it will feed creative tools).
+- Logging: CSV/JSON + optional saved video with overlays.
+- Runtime controls: change thresholds, toggle classes, start/stop recording from the
+  viewer.
+
+---
+
+## 7. Testing strategy
+
+| Level | What | How |
+|---|---|---|
+| Unit | Kalman, Hungarian, gating, lifecycle, ring buffer, config parsing | GoogleTest, runs every build |
+| Synthetic tracking | Full pipeline on generated scenes with exact ground truth | Scenes at 30/240/500/1000 fps: crossing paths, occlusion, fast motion, clusters |
+| Recorded regression | Real clips (webcam, later OptiTrack) with labeled ground truth | Metric thresholds: IDF1, ID switches, RMSE must not get worse |
+| Performance | Per-stage timings, end-to-end latency, drop count | `bench/` executables, results saved as CSV |
+| Cross-platform | Everything above except live cameras, on Windows, Linux, macOS | GitHub Actions matrix on every push; tests never need a camera or a display (synthetic/replay sources, `--headless`) |
+
+---
+
+## 8. Main risks and how we handle them
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| OptiTrack cameras are monochrome NIR — no color | Classes that look alike in gray (lemon/orange/apple) get confused | Grayscale-trained model; shape + size priors; IR filter switch where available; color camera for classification if needed |
+| Tiny fruit (blueberries, single grapes) | Missed detections | Tiling, ROI crops, higher input resolution, camera placement |
+| Detector too slow for camera rate | — (expected) | Async detector + fast per-frame tracker (Phase 5) |
+| Motion blur at short exposure | Bad detection on fast fruit | Lighting, IR LEDs, exposure tuning, blur augmentation in training |
+| Clusters and occlusion (grapes, piles) | Merged/split tracks | Decide "cluster" vs "single" classes up front; ByteTrack low-score pass |
+| Camera SDK specifics (version, licensing, Windows-only) | Integration delays | Keep it behind `IFrameSource`; develop everything else on replay data |
+| Model license (AGPL) | Distribution limits | Choose license-compatible model before training |
+| Camera SDK is Windows-only | No live OptiTrack capture on Linux/macOS | Recordings + `NetworkSource` from a Windows capture PC (Phase 6) |
+| Platform drift (code works on one OS only) | Late surprises | 3-OS CI from Phase 0; portability rules in §5 |
+| No NVIDIA GPU path on macOS | Slower detector on Mac | CoreML via ONNX Runtime; async detector design tolerates a slower detector |
+| Long vcpkg builds (OpenCV ~45 min per OS) | Slow CI and first setup | vcpkg binary cache in CI; trimmed OpenCV feature list |
+
+---
+
+## 9. Open questions (answers change the plan)
+
+1. **Which OptiTrack cameras** (Prime 13 / Prime x 22 / Slim / Flex / Prime Color)?
+   Mono vs color and max grayscale fps decide a lot of Phase 4–6.
+2. **2D or 3D?** One camera giving image positions, or several cameras giving 3D positions?
+3. **What does the scene look like?** Fruit on a table / conveyor / being thrown / in
+   someone's hands? Background, lighting, distance from camera, how many fruit at once?
+4. **What frame rate is actually needed** (240? 500? 1000?) and how much latency is
+   acceptable?
+5. **GPU available?** (Model and VRAM — decides OpenCV DNN CPU vs CUDA/TensorRT.)
+6. **Clusters:** should a bunch of grapes be one object or each grape tracked?
+7. **Who consumes the output** (another program, a robot, logging for analysis)?
+8. **Final fruit list** — anything beyond the ones above (mango, kiwi, peach, cherry…)?
+9. **Live OptiTrack on Linux/macOS:** is it needed, or is "capture on Windows, replay or
+   receive results elsewhere" enough? If needed live, where should the tracking itself
+   run — the Windows capture PC or the Linux/Mac machine?
+10. **Mac hardware:** Apple Silicon, Intel, or both? (Decides the macOS build targets and
+    whether a universal binary is worth it.)
+
+---
+
+## 10. Immediate next steps
+
+1. ~~Phase 0 skeleton: CMake + vcpkg manifest + webcam viewer + tests~~ (done on
+   Windows; Linux/macOS presets and vcpkg features in place but not yet built).
+2. Phase 0 CI: GitHub Actions on Windows/Linux/macOS — the first real check of the
+   Linux and macOS builds.
+3. Phase 1 core types, sources (including Synthetic and Replay), and recorder.
+4. Phase 2 COCO detector for a quick banana/apple/orange demo.

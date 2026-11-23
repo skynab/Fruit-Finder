@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(FruitFinder
+    VERSION 0.1.0
+    DESCRIPTION "Real-time fruit detection and tracking"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(FRUIT_BUILD_TESTS "Build unit tests" ON)
+option(FRUIT_WITH_OPTITRACK "Build the OptiTrack Camera SDK frame source (Phase 6)" OFF)
+
+# ---------------------------------------------------------------------------
+# Dependencies (provided by vcpkg in manifest mode, see vcpkg.json)
+# ---------------------------------------------------------------------------
+find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
+message(STATUS "OpenCV ${OpenCV_VERSION}")
+
+if(FRUIT_WITH_OPTITRACK AND NOT WIN32)
+    message(FATAL_ERROR
+        "FRUIT_WITH_OPTITRACK requires Windows: the OptiTrack Camera SDK is Windows-only. "
+        "On Linux/macOS, use recordings or a networked frame source instead (see PLAN.md).")
+elseif(FRUIT_WITH_OPTITRACK)
+    message(FATAL_ERROR
+        "FRUIT_WITH_OPTITRACK is not implemented yet (planned for Phase 6). "
+        "Configure with -DFRUIT_WITH_OPTITRACK=OFF.")
+endif()
+
+# ---------------------------------------------------------------------------
+# Shared compiler settings
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_options INTERFACE)
+if(MSVC)
+    target_compile_options(fruitfinder_options INTERFACE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+    target_compile_definitions(fruitfinder_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+else()
+    target_compile_options(fruitfinder_options INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# ---------------------------------------------------------------------------
+# Core library: everything except main() lives here so tests can link it
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_core
+    src/core/fps_counter.cpp)
+target_include_directories(fruitfinder_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fruitfinder_core
+    PUBLIC opencv_core
+    PRIVATE fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# Application
+# ---------------------------------------------------------------------------
+add_executable(fruitfinder
+    src/app/main.cpp)
+target_link_libraries(fruitfinder PRIVATE
+    fruitfinder_core
+    fruitfinder_options
+    opencv_imgproc
+    opencv_imgcodecs
+    opencv_videoio
+    opencv_highgui)
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+if(FRUIT_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
