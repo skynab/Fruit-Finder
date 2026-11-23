@@ -1,0 +1,21 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <opencv2/core.hpp>
+
+#include "fruitfinder/sources/synthetic_source.hpp"
+
+namespace fruitfinder {
+
+/// Distinct, readable colour for an integer id (BGR).
+[[nodiscard]] cv::Scalar idColor(int id);
+
+/// Semi-transparent text panel in the top-left corner of a BGR image.
+void drawInfoPanel(cv::Mat& bgr, const std::vector<std::string>& lines);
+
+/// Boxes, centres and labels for synthetic ground truth.
+void drawGroundTruth(cv::Mat& bgr, const std::vector<GroundTruth>& truth);
+
+}  // namespace fruitfinder

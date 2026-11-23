@@ -1,0 +1,60 @@
+#include "app_config.hpp"
+
+#include <type_traits>
+
+#include <opencv2/core.hpp>
+
+#include "fruitfinder/core/log.hpp"
+
+namespace fruitfinder {
+
+namespace {
+
+template <typename T>
+void readInto(const cv::FileNode& root, const char* key, T& value) {
+    const cv::FileNode n = root[key];
+    if (!n.empty()) {
+        if constexpr (std::is_same_v<T, bool>) {
+            value = static_cast<int>(n) != 0;
+        } else if constexpr (std::is_same_v<T, std::string>) {
+            value = static_cast<std::string>(n);
+        } else if constexpr (std::is_same_v<T, int64_t>) {
+            value = static_cast<int64_t>(static_cast<double>(n));
+        } else {
+            value = static_cast<T>(n);
+        }
+    }
+}
+
+}  // namespace
+
+bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
+    try {
+        cv::FileStorage fs(path.string(), cv::FileStorage::READ);
+        if (!fs.isOpened()) {
+            logError("Could not open config file " + path.string());
+            return false;
+        }
+        const cv::FileNode root = fs.root();
+        readInto(root, "source", cfg.source);
+        readInto(root, "backend", cfg.backend);
+        readInto(root, "width", cfg.width);
+        readInto(root, "height", cfg.height);
+        readInto(root, "camera_fps", cfg.camera_fps);
+        readInto(root, "images_fps", cfg.images_fps);
+        readInto(root, "speed", cfg.speed);
+        readInto(root, "loop", cfg.loop);
+        readInto(root, "mono", cfg.mono);
+        readInto(root, "record", cfg.record);
+        readInto(root, "record_dir", cfg.record_dir);
+        readInto(root, "ground_truth", cfg.ground_truth);
+        readInto(root, "frames", cfg.frames);
+        readInto(root, "headless", cfg.headless);
+        return true;
+    } catch (const cv::Exception& e) {
+        logError("Could not parse config file " + path.string() + ": " + e.what());
+        return false;
+    }
+}
+
+}  // namespace fruitfinder

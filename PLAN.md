@@ -259,8 +259,7 @@ green on all three.
 - `OpenCvCaptureSource` (webcam + video file), `ImageSequenceSource`. Webcam backends:
   MSMF/DirectShow (Windows), V4L2 (Linux), AVFoundation (macOS — the terminal or app must
   be granted camera permission in System Settings). Video files: MSMF on Windows,
-  AVFoundation on macOS; Linux needs OpenCV's `ffmpeg` feature (or GStreamer), so add
-  `ffmpeg` to `vcpkg.json` for Linux in this phase.
+  AVFoundation on macOS, FFmpeg on Linux (included in the distro's OpenCV package).
 - Clock: steady-clock timestamps for webcam; file timestamps derived from frame index and
   file FPS (or from `CAP_PROP_POS_MSEC`).
 - **Recorder + ReplaySource:** raw frames (lossless PNG or raw `.bin` blocks) plus
@@ -273,6 +272,21 @@ green on all three.
 
 **Done when:** all sources play through the viewer; a webcam session can be recorded and
 replayed with identical timestamps; synthetic scenes write a ground-truth CSV.
+
+**Status: done on Windows.** All five sources, config file, recorder/replay, synthetic
+scenes with ground truth, and viewer controls are implemented and unit-tested.
+Findings to carry forward:
+- Measured (release build, dev PC, 1280×1024 Mono8): synthetic render with blur + noise
+  ≈ 45 fps; render + PNG recording ≈ 16 fps; PNG replay ≈ 85 fps. (640×480 colour
+  synthetic without blur ≈ 200 fps.)
+- So PNG recording is far too slow for high-speed capture. Phase 5/6 needs a raw binary
+  recording format written on a background thread (raw replay is then limited only by
+  disk speed).
+- Synthetic rendering is fine as a test source, but benchmarks must not measure the
+  renderer. Pre-rendering a clip, or replaying a raw recording, gives a clean high-rate
+  input.
+- `Frame::image` is a fresh `cv::Mat` per frame for now (simple and safe). The buffer pool
+  arrives in Phase 5.
 
 ### Phase 2 — First detectors (get something on screen fast)
 Two quick detectors behind `IDetector`, both meant as starting points:
@@ -492,5 +506,6 @@ replays identically on all three OSes.
    Windows; Linux/macOS presets and vcpkg features in place but not yet built).
 2. Phase 0 CI: GitHub Actions on Windows/Linux/macOS — the first real check of the
    Linux and macOS builds. Workflow written; waiting on the first run.
-3. Phase 1 core types, sources (including Synthetic and Replay), and recorder.
+3. ~~Phase 1 core types, sources (including Synthetic and Replay), and recorder~~ (done
+   on Windows).
 4. Phase 2 COCO detector for a quick banana/apple/orange demo.

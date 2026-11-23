@@ -6,7 +6,7 @@ first and designed to scale to high-frame-rate tracking with OptiTrack's Camera 
 
 See [PLAN.md](PLAN.md) for the architecture and phased roadmap.
 
-**Status:** Phase 0 — project skeleton and webcam viewer.
+**Status:** Phase 1 — frame sources (webcam, video, images, replay, synthetic), viewer, recording.
 
 ## Platforms
 
@@ -73,26 +73,85 @@ before running the viewer.
 ## Run
 
 ```powershell
-.\build\msvc-release\fruitfinder.exe
+.\build\msvc-release\fruitfinder.exe                       # webcam 0
+.\build\msvc-release\fruitfinder.exe --source=synthetic    # built-in synthetic fruit scene
 ```
 
-On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`).
+On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`). Run with
+`--help` for every option.
 
-| Option | Default | Meaning |
+### Frame sources (`--source=`)
+
+| Source | Example | Notes |
 |---|---|---|
-| `--camera=N` | `0` | Camera index |
-| `--backend=any\|msmf\|dshow\|v4l2\|avfoundation` | `any` | OpenCV capture backend |
-| `--width=W --height=H` | camera default | Requested resolution |
-| `--frames=N` | `0` (no limit) | Stop after N frames |
-| `--headless` | off | No window; print FPS to the console |
+| `webcam[:N]` | `webcam:0` | Live camera. `--backend`, `--width`, `--height`, `--camera_fps` |
+| `video:PATH` | `video:clips/apples.mp4` | Timestamps = frame index / file fps |
+| `images:DIR` | `images:shots/` | Natural filename order; `--images_fps` (default 30) |
+| `replay:DIR` | `replay:recordings/rec_20261122_183210` | Exact original timestamps and frame ids |
+| `synthetic[:SCENE]` | `synthetic:config/scenes/highspeed_mono.yaml` | Generated fruit with exact ground truth |
 
-Keys in the viewer: **q** / **Esc** quit, **space** pause, **s** save a snapshot PNG.
+A bare path or number is guessed (number = webcam, folder with `recording.yaml` = replay,
+other folder = images, `.yaml` = synthetic scene, other file = video).
+
+### Other options
+
+| Option | Meaning |
+|---|---|
+| `--config=FILE` | Load defaults from a YAML file (see [config/default.yaml](config/default.yaml)); command-line options override it |
+| `--speed=X` | Playback speed for file sources (`0` = as fast as possible) |
+| `--loop` | Restart file sources at the end |
+| `--mono` | Convert to 8-bit grayscale, like OptiTrack cameras |
+| `--record=DIR` | Record every frame into `DIR` |
+| `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
+| `--ground_truth=FILE` | Synthetic sources: write per-frame ground truth CSV |
+| `--frames=N` | Stop after N frames |
+| `--headless` | No window; prints progress once a second |
+
+### Viewer keys
+
+| Key | Action |
+|---|---|
+| **q** / **Esc** | quit |
+| **space** | pause / resume |
+| **.** / **,** | step one frame forward / back (file sources) |
+| **]** / **[** | seek one second forward / back (file sources) |
+| **f** | toggle real-time / as-fast-as-possible playback |
+| **r** | start / stop recording |
+| **s** | save a snapshot PNG |
+| **o** | toggle the info overlay |
+| **g** | toggle ground-truth boxes (synthetic sources) |
+| **h** | print key help |
+
+### Synthetic scenes
+
+Scenes are YAML files describing fruit shapes (ellipse, banana, cluster), colours and
+motions (linear with wall bounces, circle, ballistic with gravity). Motion is analytic, so
+ground truth is exact and identical at any simulated frame rate. Examples:
+[fruit_mix.yaml](config/scenes/fruit_mix.yaml) (colour, 30 fps) and
+[highspeed_mono.yaml](config/scenes/highspeed_mono.yaml) (1280×1024 grayscale, 500 fps,
+motion blur, thrown fruit).
+
+### Recording format
+
+```
+rec_YYYYMMDD_HHMMSS/
+  recording.yaml   size, pixel format, nominal fps, source, frame count
+  frames.csv       index,frame_id,camera,t_ns,file
+  frames/00000000.png …   lossless 8-bit PNG
+```
+
+Recordings replay identically on any OS. PNG writing is too slow for live high-speed
+capture; a faster raw format is planned for the high-rate phases.
 
 ## Layout
 
 ```
-include/fruitfinder/   public headers
-src/core/              core utilities (clock, FPS counter, …)
-src/app/               the fruitfinder executable
+include/fruitfinder/   public headers (core, sources, io, viz)
+src/core/              frame type, clock, FPS counter, pacer, logging
+src/sources/           webcam, video, image folder, replay, synthetic sources
+src/io/                recorder
+src/viz/               viewer window and overlays
+src/app/               the fruitfinder executable and its config
+config/                example app config and synthetic scenes
 tests/                 GoogleTest unit tests
 ```

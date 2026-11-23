@@ -1,0 +1,27 @@
+%YAML:1.0
+---
+# Fruit-Finder app settings. Load with:  fruitfinder --config=config/default.yaml
+# Every key is optional; command-line options override values set here.
+
+# Where frames come from:
+#   webcam:N | video:PATH | images:DIR | replay:DIR | synthetic | synthetic:SCENE.yaml
+source: "webcam:0"
+
+# Webcam options (0 = camera default). backend: any, msmf, dshow, v4l2, avfoundation
+backend: "any"
+width: 0
+height: 0
+camera_fps: 0
+
+# File-like sources (video, images, replay, synthetic)
+images_fps: 30      # frame rate assumed for image folders
+speed: 1.0          # playback speed; 0 = as fast as possible
+loop: 0             # 1 = restart at the end
+
+# Processing / output
+mono: 0             # 1 = convert to 8-bit grayscale (what OptiTrack cameras deliver)
+record: ""          # record every frame into this folder from the start
+record_dir: "recordings"   # base folder for recordings started with the r key
+ground_truth: ""    # synthetic sources: write ground truth CSV here
+frames: 0           # stop after N frames (0 = no limit)
+headless: 0         # 1 = no window

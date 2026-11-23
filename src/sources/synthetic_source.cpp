@@ -1,0 +1,556 @@
+#include "fruitfinder/sources/synthetic_source.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include <opencv2/imgproc.hpp>
+
+#include "fruitfinder/core/log.hpp"
+
+namespace fs = std::filesystem;
+
+namespace fruitfinder {
+
+namespace {
+
+constexpr int kShift = 4;  // sub-pixel bits for OpenCV drawing
+constexpr float kShiftScale = 1 << kShift;
+
+cv::Point fixedPt(cv::Point2f p) {
+    return {static_cast<int>(std::lround(p.x * kShiftScale)),
+            static_cast<int>(std::lround(p.y * kShiftScale))};
+}
+
+cv::Point2f rotate(cv::Point2f v, float angle_deg) {
+    const float a = angle_deg * std::numbers::pi_v<float> / 180.f;
+    const float c = std::cos(a);
+    const float s = std::sin(a);
+    return {v.x * c - v.y * s, v.x * s + v.y * c};
+}
+
+cv::Scalar lighten(const cv::Scalar& c, double amount) {
+    return {c[0] + (255 - c[0]) * amount, c[1] + (255 - c[1]) * amount,
+            c[2] + (255 - c[2]) * amount};
+}
+
+float halfExtent(const SynthObject& o) { return 0.5f * std::max(o.size.width, o.size.height); }
+
+float angleAt(const SynthObject& o, double t_s) {
+    return static_cast<float>(o.angle_deg + o.spin_deg_s * t_s);
+}
+
+/// Centre line of a banana: a circular arc with its midpoint at @p c.
+std::vector<cv::Point2f> bananaSpine(const SynthObject& o, cv::Point2f c, float angle_deg) {
+    constexpr int kSegments = 16;
+    const float length = o.size.width;
+    const float radius = length * 0.8f;     // radius of curvature
+    const float sweep = length / radius;     // arc angle, rad
+    const float sag = radius * (1.f - std::cos(sweep / 2.f));
+    std::vector<cv::Point2f> pts;
+    pts.reserve(kSegments + 1);
+    for (int i = 0; i <= kSegments; ++i) {
+        const float a = -sweep / 2.f + sweep * static_cast<float>(i) / kSegments;
+        const cv::Point2f local(radius * std::sin(a), radius * (1.f - std::cos(a)) - sag / 2.f);
+        pts.push_back(c + rotate(local, angle_deg));
+    }
+    return pts;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- motion
+
+double reflectInto(double p, double lo, double hi) {
+    const double len = hi - lo;
+    if (len <= 0.0) {
+        return 0.5 * (lo + hi);
+    }
+    double u = std::fmod(p - lo, 2.0 * len);
+    if (u < 0.0) {
+        u += 2.0 * len;
+    }
+    return lo + (u <= len ? u : 2.0 * len - u);
+}
+
+cv::Point2f objectPosition(const SynthObject& o, double t, cv::Size frame) {
+    const double half = halfExtent(o);
+    const double xlo = half;
+    const double xhi = frame.width - half;
+    const double ylo = half;
+    const double yhi = frame.height - half;
+
+    switch (o.motion) {
+        case SynthMotion::Linear:
+            return {static_cast<float>(reflectInto(o.position.x + o.velocity.x * t, xlo, xhi)),
+                    static_cast<float>(reflectInto(o.position.y + o.velocity.y * t, ylo, yhi))};
+
+        case SynthMotion::Circle: {
+            const double a = o.phase + o.angular_speed * t;
+            return {static_cast<float>(o.position.x + o.radius * std::cos(a)),
+                    static_cast<float>(o.position.y + o.radius * std::sin(a))};
+        }
+
+        case SynthMotion::Ballistic: {
+            const auto x =
+                static_cast<float>(reflectInto(o.position.x + o.velocity.x * t, xlo, xhi));
+            const double g = o.gravity;
+            const double floor_y = yhi;
+            const double y0 = std::min<double>(o.position.y, floor_y);
+            const double vy0 = o.velocity.y;
+            if (g <= 0.0) {
+                return {x, static_cast<float>(reflectInto(y0 + vy0 * t, ylo, yhi))};
+            }
+            // First floor contact: y0 + vy0 t + g t²/2 = floor (y grows downward).
+            const double disc = vy0 * vy0 + 2.0 * g * (floor_y - y0);
+            const double vf = std::sqrt(std::max(0.0, disc));  // speed at the floor
+            const double t1 = (-vy0 + vf) / g;
+            double y;
+            if (t <= t1) {
+                y = y0 + vy0 * t + 0.5 * g * t * t;
+            } else if (vf < 1e-6) {
+                y = floor_y;
+            } else {
+                const double period = 2.0 * vf / g;  // elastic bounces repeat forever
+                const double tau = std::fmod(t - t1, period);
+                y = floor_y - vf * tau + 0.5 * g * tau * tau;
+            }
+            return {x, static_cast<float>(y)};
+        }
+    }
+    return o.position;
+}
+
+// ---------------------------------------------------------------------------- scenes
+
+SynthScene defaultScene() {
+    SynthScene s;
+    s.width = 640;
+    s.height = 480;
+    s.fps = 30.0;
+    s.noise_sigma = 2.0;
+
+    SynthObject apple;
+    apple.label = "apple";
+    apple.size = {64, 60};
+    apple.color = {40, 40, 190};
+    apple.position = {120, 120};
+    apple.velocity = {140, 90};
+    s.objects.push_back(apple);
+
+    SynthObject orange;
+    orange.label = "orange";
+    orange.size = {62, 62};
+    orange.color = {20, 140, 250};
+    orange.motion = SynthMotion::Circle;
+    orange.position = {420, 240};
+    orange.radius = 120;
+    orange.angular_speed = 1.2f;
+    s.objects.push_back(orange);
+
+    SynthObject banana;
+    banana.label = "banana";
+    banana.shape = SynthShape::Banana;
+    banana.size = {150, 34};
+    banana.color = {40, 220, 240};
+    banana.position = {300, 380};
+    banana.velocity = {-110, -60};
+    banana.spin_deg_s = 45;
+    s.objects.push_back(banana);
+
+    SynthObject grapes;
+    grapes.label = "grape";
+    grapes.shape = SynthShape::Cluster;
+    grapes.size = {90, 110};
+    grapes.color = {110, 40, 100};
+    grapes.cluster_count = 18;
+    grapes.position = {520, 100};
+    grapes.velocity = {-60, 50};
+    s.objects.push_back(grapes);
+
+    SynthObject blueberry;
+    blueberry.label = "blueberry";
+    blueberry.size = {16, 16};
+    blueberry.color = {120, 50, 40};
+    blueberry.motion = SynthMotion::Ballistic;
+    blueberry.position = {60, 200};
+    blueberry.velocity = {180, -350};
+    blueberry.gravity = 900;
+    s.objects.push_back(blueberry);
+
+    SynthObject watermelon;
+    watermelon.label = "watermelon";
+    watermelon.size = {170, 130};
+    watermelon.color = {50, 120, 40};
+    watermelon.angle_deg = 15;
+    watermelon.position = {200, 300};
+    watermelon.velocity = {25, -15};
+    s.objects.insert(s.objects.begin(), watermelon);  // drawn first = furthest back
+    return s;
+}
+
+namespace {
+
+double readDouble(const cv::FileNode& n, const char* key, double def) {
+    const cv::FileNode v = n[key];
+    return v.empty() ? def : static_cast<double>(v);
+}
+
+std::string readString(const cv::FileNode& n, const char* key, const std::string& def) {
+    const cv::FileNode v = n[key];
+    return v.empty() ? def : static_cast<std::string>(v);
+}
+
+cv::Point2f readPoint(const cv::FileNode& n, const char* key, cv::Point2f def) {
+    const cv::FileNode v = n[key];
+    if (v.empty() || !v.isSeq() || v.size() < 2) {
+        return def;
+    }
+    return {static_cast<float>(v[0]), static_cast<float>(v[1])};
+}
+
+cv::Scalar readColor(const cv::FileNode& n, const char* key, cv::Scalar def) {
+    const cv::FileNode v = n[key];
+    if (v.empty()) {
+        return def;
+    }
+    if (v.isSeq() && v.size() >= 3) {
+        return {static_cast<double>(v[0]), static_cast<double>(v[1]), static_cast<double>(v[2])};
+    }
+    const double g = static_cast<double>(v);
+    return {g, g, g};
+}
+
+}  // namespace
+
+std::optional<SynthScene> loadScene(const fs::path& path) {
+    cv::FileStorage file;
+    try {
+        if (!file.open(path.string(), cv::FileStorage::READ)) {
+            logError("Could not open scene file " + path.string());
+            return std::nullopt;
+        }
+    } catch (const cv::Exception& e) {
+        logError("Could not parse scene file " + path.string() + ": " + e.what());
+        return std::nullopt;
+    }
+    const cv::FileNode root = file.root();
+    SynthScene s;
+    s.objects.clear();
+    s.width = static_cast<int>(readDouble(root, "width", s.width));
+    s.height = static_cast<int>(readDouble(root, "height", s.height));
+    s.fps = readDouble(root, "fps", s.fps);
+    s.frames = static_cast<int64_t>(readDouble(root, "frames", 0));
+    const double duration = readDouble(root, "duration_s", 0);
+    if (duration > 0) {
+        s.frames = static_cast<int64_t>(std::llround(duration * s.fps));
+    }
+    const std::string fmt = readString(root, "format", "BGR8");
+    if (auto f = parsePixelFormat(fmt)) {
+        s.format = *f;
+    } else {
+        logError("Unknown format '" + fmt + "' in " + path.string());
+        return std::nullopt;
+    }
+    s.background = readColor(root, "background", s.background);
+    s.noise_sigma = readDouble(root, "noise_sigma", s.noise_sigma);
+    s.exposure_s = readDouble(root, "exposure_s", s.exposure_s);
+    s.blur_samples = static_cast<int>(readDouble(root, "blur_samples", s.blur_samples));
+    s.seed = static_cast<uint64_t>(readDouble(root, "seed", static_cast<double>(s.seed)));
+
+    if (s.width <= 0 || s.height <= 0 || s.fps <= 0) {
+        logError("Scene needs positive width, height and fps: " + path.string());
+        return std::nullopt;
+    }
+
+    const cv::FileNode objs = root["objects"];
+    if (!objs.empty() && objs.isSeq()) {
+        for (const auto& n : objs) {
+            SynthObject o;
+            o.label = readString(n, "label", o.label);
+            const std::string shape = readString(n, "shape", "ellipse");
+            if (shape == "ellipse") {
+                o.shape = SynthShape::Ellipse;
+            } else if (shape == "banana") {
+                o.shape = SynthShape::Banana;
+            } else if (shape == "cluster") {
+                o.shape = SynthShape::Cluster;
+            } else {
+                logError("Unknown shape '" + shape + "' (use ellipse, banana, cluster)");
+                return std::nullopt;
+            }
+            const cv::Point2f size =
+                readPoint(n, "size", {o.size.width, o.size.height});
+            o.size = {size.x, size.y};
+            o.color = readColor(n, "color", o.color);
+            o.angle_deg = static_cast<float>(readDouble(n, "angle_deg", o.angle_deg));
+            o.spin_deg_s = static_cast<float>(readDouble(n, "spin_deg_s", o.spin_deg_s));
+            o.cluster_count = static_cast<int>(readDouble(n, "cluster_count", o.cluster_count));
+
+            const std::string motion = readString(n, "motion", "linear");
+            if (motion == "linear") {
+                o.motion = SynthMotion::Linear;
+            } else if (motion == "circle") {
+                o.motion = SynthMotion::Circle;
+            } else if (motion == "ballistic") {
+                o.motion = SynthMotion::Ballistic;
+            } else {
+                logError("Unknown motion '" + motion + "' (use linear, circle, ballistic)");
+                return std::nullopt;
+            }
+            o.position = readPoint(n, "position", o.position);
+            o.velocity = readPoint(n, "velocity", o.velocity);
+            o.radius = static_cast<float>(readDouble(n, "radius", o.radius));
+            o.angular_speed = static_cast<float>(readDouble(n, "angular_speed", o.angular_speed));
+            o.phase = static_cast<float>(readDouble(n, "phase", o.phase));
+            o.gravity = static_cast<float>(readDouble(n, "gravity", o.gravity));
+            s.objects.push_back(o);
+        }
+    }
+    return s;
+}
+
+// ---------------------------------------------------------------------------- source
+
+SyntheticSource::SyntheticSource(SynthScene scene, fs::path ground_truth_csv)
+    : scene_(std::move(scene)), gt_path_(std::move(ground_truth_csv)) {}
+
+bool SyntheticSource::open() {
+    if (scene_.width <= 0 || scene_.height <= 0 || scene_.fps <= 0) {
+        logError("Synthetic scene needs positive width, height and fps");
+        return false;
+    }
+    clusters_.assign(scene_.objects.size(), {});
+    for (size_t i = 0; i < scene_.objects.size(); ++i) {
+        const SynthObject& o = scene_.objects[i];
+        if (o.shape != SynthShape::Cluster) {
+            continue;
+        }
+        cv::RNG rng(scene_.seed * 7919u + i);
+        const int n = std::max(1, o.cluster_count);
+        const float berry_r = 0.55f * std::min(o.size.width, o.size.height) /
+                              std::sqrt(static_cast<float>(n));
+        for (int k = 0; k < n; ++k) {
+            // Uniform in an ellipse that keeps every berry inside `size`.
+            const float r = std::sqrt(rng.uniform(0.f, 1.f));
+            const float a = rng.uniform(0.f, 2.f * std::numbers::pi_v<float>);
+            const float ax = std::max(0.f, o.size.width / 2.f - berry_r);
+            const float ay = std::max(0.f, o.size.height / 2.f - berry_r);
+            const double shade = rng.uniform(-18.0, 18.0);
+            clusters_[i].push_back(
+                {{ax * r * std::cos(a), ay * r * std::sin(a)},
+                 berry_r * rng.uniform(0.85f, 1.1f),
+                 o.color + cv::Scalar(shade, shade, shade)});
+        }
+    }
+    if (!gt_path_.empty()) {
+        gt_file_.open(gt_path_, std::ios::out | std::ios::trunc);
+        if (!gt_file_) {
+            logError("Could not write ground truth to " + gt_path_.string());
+            return false;
+        }
+        gt_file_ << "frame,t_ns,object_id,label,cx,cy,x,y,w,h,angle_deg\n";
+    }
+    index_ = 0;
+    return true;
+}
+
+void SyntheticSource::close() {
+    if (gt_file_.is_open()) {
+        gt_file_.close();
+    }
+}
+
+bool SyntheticSource::seek(int64_t index) {
+    if (index < 0 || (scene_.frames > 0 && index >= scene_.frames)) {
+        return false;
+    }
+    index_ = index;
+    return true;
+}
+
+std::string SyntheticSource::describe() const {
+    return cv::format("synthetic %dx%d @ %.0f fps, %zu objects", scene_.width, scene_.height,
+                      scene_.fps, scene_.objects.size());
+}
+
+std::vector<GroundTruth> SyntheticSource::groundTruthAt(double t) const {
+    std::vector<GroundTruth> out;
+    out.reserve(scene_.objects.size());
+    const cv::Size frame(scene_.width, scene_.height);
+    for (size_t i = 0; i < scene_.objects.size(); ++i) {
+        const SynthObject& o = scene_.objects[i];
+        GroundTruth gt;
+        gt.object_id = static_cast<int>(i);
+        gt.label = o.label;
+        gt.center = objectPosition(o, t, frame);
+        gt.angle_deg = angleAt(o, t);
+
+        float x0 = gt.center.x;
+        float y0 = gt.center.y;
+        float x1 = x0;
+        float y1 = y0;
+        switch (o.shape) {
+            case SynthShape::Ellipse: {
+                const float a = o.size.width / 2.f;
+                const float b = o.size.height / 2.f;
+                const float th = gt.angle_deg * std::numbers::pi_v<float> / 180.f;
+                const float hw = std::hypot(a * std::cos(th), b * std::sin(th));
+                const float hh = std::hypot(a * std::sin(th), b * std::cos(th));
+                x0 -= hw;
+                x1 += hw;
+                y0 -= hh;
+                y1 += hh;
+                break;
+            }
+            case SynthShape::Banana: {
+                const float r = o.size.height / 2.f;
+                const auto spine = bananaSpine(o, gt.center, gt.angle_deg);
+                x0 = y0 = 1e9f;
+                x1 = y1 = -1e9f;
+                for (const auto& p : spine) {
+                    x0 = std::min(x0, p.x - r);
+                    x1 = std::max(x1, p.x + r);
+                    y0 = std::min(y0, p.y - r);
+                    y1 = std::max(y1, p.y + r);
+                }
+                break;
+            }
+            case SynthShape::Cluster: {
+                x0 = y0 = 1e9f;
+                x1 = y1 = -1e9f;
+                if (i < clusters_.size()) {
+                    for (const auto& berry : clusters_[i]) {
+                        const cv::Point2f p = gt.center + rotate(berry.offset, gt.angle_deg);
+                        x0 = std::min(x0, p.x - berry.radius);
+                        x1 = std::max(x1, p.x + berry.radius);
+                        y0 = std::min(y0, p.y - berry.radius);
+                        y1 = std::max(y1, p.y + berry.radius);
+                    }
+                }
+                if (x1 < x0) {  // not opened yet: fall back to the nominal extent
+                    x0 = gt.center.x - o.size.width / 2.f;
+                    x1 = gt.center.x + o.size.width / 2.f;
+                    y0 = gt.center.y - o.size.height / 2.f;
+                    y1 = gt.center.y + o.size.height / 2.f;
+                }
+                break;
+            }
+        }
+        gt.box = cv::Rect2f(x0, y0, x1 - x0, y1 - y0);
+        out.push_back(gt);
+    }
+    return out;
+}
+
+void SyntheticSource::drawObject(cv::Mat& img, size_t i, double t) const {
+    const SynthObject& o = scene_.objects[i];
+    const cv::Point2f c = objectPosition(o, t, img.size());
+    const float ang = angleAt(o, t);
+
+    switch (o.shape) {
+        case SynthShape::Ellipse: {
+            cv::ellipse(img, cv::RotatedRect(c, o.size, ang), o.color, cv::FILLED, cv::LINE_AA);
+            // Specular highlight: gives the surface some texture for later trackers.
+            const cv::Point2f hl =
+                c + rotate({-0.18f * o.size.width, -0.22f * o.size.height}, ang);
+            cv::ellipse(img,
+                        cv::RotatedRect(hl, {0.28f * o.size.width, 0.18f * o.size.height}, ang),
+                        lighten(o.color, 0.45), cv::FILLED, cv::LINE_AA);
+            break;
+        }
+        case SynthShape::Banana: {
+            const auto spine = bananaSpine(o, c, ang);
+            std::vector<cv::Point> pts;
+            pts.reserve(spine.size());
+            for (const auto& p : spine) {
+                pts.push_back(fixedPt(p));
+            }
+            const int thick = std::max(1, static_cast<int>(std::lround(o.size.height)));
+            cv::polylines(img, pts, false, o.color, thick, cv::LINE_AA, kShift);
+            const int tip_r = static_cast<int>(std::lround(o.size.height * 0.3f * kShiftScale));
+            const cv::Scalar tip(30, 50, 70);
+            cv::circle(img, pts.front(), tip_r, tip, cv::FILLED, cv::LINE_AA, kShift);
+            cv::circle(img, pts.back(), tip_r, tip, cv::FILLED, cv::LINE_AA, kShift);
+            break;
+        }
+        case SynthShape::Cluster: {
+            for (const auto& berry : clusters_[i]) {
+                const cv::Point2f p = c + rotate(berry.offset, ang);
+                cv::circle(img, fixedPt(p), static_cast<int>(berry.radius * kShiftScale),
+                           berry.color, cv::FILLED, cv::LINE_AA, kShift);
+                const cv::Point2f hl = p + cv::Point2f(-0.35f, -0.35f) * berry.radius;
+                cv::circle(img, fixedPt(hl), static_cast<int>(berry.radius * 0.3f * kShiftScale),
+                           lighten(berry.color, 0.4), cv::FILLED, cv::LINE_AA, kShift);
+            }
+            break;
+        }
+    }
+}
+
+void SyntheticSource::renderAt(double t, cv::Mat& bgr) const {
+    bgr.create(scene_.height, scene_.width, CV_8UC3);
+    bgr.setTo(scene_.background);
+    for (size_t i = 0; i < scene_.objects.size(); ++i) {
+        drawObject(bgr, i, t);
+    }
+}
+
+bool SyntheticSource::read(Frame& out) {
+    if (scene_.frames > 0 && index_ >= scene_.frames) {
+        return false;
+    }
+    const double t = static_cast<double>(index_) / scene_.fps;
+
+    const int samples = std::max(1, scene_.blur_samples);
+    if (scene_.exposure_s > 0.0 && samples > 1) {
+        accum_.create(scene_.height, scene_.width, CV_32FC3);
+        accum_.setTo(cv::Scalar::all(0));
+        for (int k = 0; k < samples; ++k) {
+            const double tk =
+                t + (static_cast<double>(k) / (samples - 1) - 0.5) * scene_.exposure_s;
+            renderAt(tk, render_);
+            cv::accumulate(render_, accum_);
+        }
+        accum_.convertTo(render_, CV_8UC3, 1.0 / samples);
+    } else {
+        renderAt(t, render_);
+    }
+
+    // Fresh buffer per frame so callers may keep frames without them being overwritten.
+    cv::Mat img;
+    if (scene_.format == PixelFormat::Mono8) {
+        cv::cvtColor(render_, img, cv::COLOR_BGR2GRAY);
+    } else {
+        img = render_.clone();
+    }
+
+    if (scene_.noise_sigma > 0.0) {
+        // Seeded per frame: identical output for a given frame index, even after seeking.
+        cv::RNG rng(scene_.seed * 0x9E3779B97F4A7C15ULL ^ static_cast<uint64_t>(index_ + 1));
+        cv::Mat noise(img.size(), CV_16SC(img.channels()));
+        rng.fill(noise, cv::RNG::NORMAL, 0.0, scene_.noise_sigma);
+        cv::add(img, noise, img, cv::noArray(), CV_8U);
+    }
+
+    out.image = img;
+    out.format = scene_.format;
+    out.id = static_cast<uint64_t>(index_);
+    out.t_ns = static_cast<int64_t>(std::llround(static_cast<double>(index_) * 1e9 / scene_.fps));
+    out.camera = 0;
+
+    last_gt_ = groundTruthAt(t);
+    if (gt_file_.is_open()) {
+        for (const auto& g : last_gt_) {
+            gt_file_ << cv::format("%lld,%lld,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f\n",
+                                   static_cast<long long>(index_),
+                                   static_cast<long long>(out.t_ns), g.object_id, g.label.c_str(),
+                                   g.center.x, g.center.y, g.box.x, g.box.y, g.box.width,
+                                   g.box.height, g.angle_deg);
+        }
+    }
+    ++index_;
+    return true;
+}
+
+}  // namespace fruitfinder

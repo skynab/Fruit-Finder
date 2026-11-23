@@ -1,0 +1,62 @@
+%YAML:1.0
+---
+# Thrown fruit at OptiTrack-like speed: 1280x1024, 500 fps, 8-bit grayscale, short
+# exposure motion blur and sensor noise. Use it to test the high-rate pipeline.
+#   fruitfinder --source=synthetic:config/scenes/highspeed_mono.yaml
+#   fruitfinder --source=synthetic:config/scenes/highspeed_mono.yaml --speed=0 --headless
+
+width: 1280
+height: 1024
+fps: 500
+duration_s: 10
+format: Mono8
+background: 25
+noise_sigma: 3.0
+exposure_s: 0.0015
+blur_samples: 4
+seed: 7
+
+objects:
+  - label: apple
+    size: [80, 76]
+    color: [60, 60, 220]
+    spin_deg_s: 200
+    motion: ballistic
+    position: [100, 900]
+    velocity: [450, -1250]
+    gravity: 1400
+
+  - label: orange
+    size: [78, 78]
+    color: [40, 160, 250]
+    motion: ballistic
+    position: [1150, 850]
+    velocity: [-520, -1100]
+    gravity: 1400
+
+  - label: banana
+    shape: banana
+    size: [190, 42]
+    color: [60, 230, 245]
+    spin_deg_s: 540
+    motion: ballistic
+    position: [640, 950]
+    velocity: [120, -1450]
+    gravity: 1400
+
+  - label: blueberry
+    size: [14, 14]
+    color: [150, 70, 50]
+    motion: ballistic
+    position: [300, 950]
+    velocity: [700, -900]
+    gravity: 1400
+
+  - label: grape
+    shape: cluster
+    size: [110, 140]
+    color: [140, 60, 120]
+    cluster_count: 22
+    motion: linear
+    position: [900, 300]
+    velocity: [-250, 120]

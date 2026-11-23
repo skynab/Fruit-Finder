@@ -1,0 +1,95 @@
+%YAML:1.0
+---
+# Mixed fruit at webcam-like speed, in colour. Good for checking detectors (Phase 2).
+#   fruitfinder --source=synthetic:config/scenes/fruit_mix.yaml
+#
+# Shapes:  ellipse (size = width x height), banana (length x thickness),
+#          cluster (extent of the bunch; cluster_count berries)
+# Motions: linear (bounces off edges; position, velocity)
+#          circle (position = centre; radius, angular_speed rad/s, phase rad)
+#          ballistic (position, velocity, gravity px/s^2; bounces on the bottom edge)
+# Colours are BGR. Positions in px, velocities in px/s.
+
+width: 960
+height: 540
+fps: 30
+duration_s: 60
+format: BGR8
+background: [70, 80, 75]
+noise_sigma: 2.0
+seed: 1
+
+objects:
+  - label: watermelon
+    shape: ellipse
+    size: [220, 170]
+    color: [50, 120, 40]
+    angle_deg: 10
+    motion: linear
+    position: [300, 330]
+    velocity: [20, -12]
+
+  - label: apple
+    size: [70, 66]
+    color: [40, 40, 190]
+    motion: linear
+    position: [150, 120]
+    velocity: [160, 110]
+
+  - label: orange
+    size: [68, 68]
+    color: [20, 140, 250]
+    motion: circle
+    position: [640, 270]
+    radius: 160
+    angular_speed: 0.9
+
+  - label: lemon
+    size: [70, 52]
+    color: [60, 230, 245]
+    spin_deg_s: 30
+    motion: linear
+    position: [800, 420]
+    velocity: [-90, -70]
+
+  - label: banana
+    shape: banana
+    size: [170, 38]
+    color: [40, 220, 240]
+    spin_deg_s: 40
+    motion: linear
+    position: [480, 450]
+    velocity: [-120, -60]
+
+  - label: grape
+    shape: cluster
+    size: [100, 125]
+    color: [110, 40, 100]
+    cluster_count: 20
+    motion: linear
+    position: [800, 120]
+    velocity: [-70, 55]
+
+  - label: blueberry
+    size: [18, 18]
+    color: [120, 50, 40]
+    motion: ballistic
+    position: [80, 300]
+    velocity: [200, -380]
+    gravity: 900
+
+  - label: pineapple
+    shape: ellipse
+    size: [90, 150]
+    color: [30, 140, 200]
+    motion: linear
+    position: [120, 400]
+    velocity: [45, -30]
+
+  - label: strawberry
+    size: [40, 48]
+    color: [40, 30, 210]
+    motion: circle
+    position: [300, 200]
+    radius: 70
+    angular_speed: -1.8

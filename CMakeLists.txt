@@ -15,7 +15,7 @@ option(FRUIT_WITH_OPTITRACK "Build the OptiTrack Camera SDK frame source (Phase 
 option(FRUIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (used by CI)" OFF)
 
 # ---------------------------------------------------------------------------
-# Dependencies (provided by vcpkg in manifest mode, see vcpkg.json)
+# Dependencies (vcpkg manifest on Windows/macOS, distro packages on Linux)
 # ---------------------------------------------------------------------------
 find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
 message(STATUS "OpenCV ${OpenCV_VERSION}")
@@ -48,28 +48,44 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# Core library: everything except main() lives here so tests can link it
+# Core library: types, frame sources, recording. No GUI, so tests run headless.
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_core
-    src/core/fps_counter.cpp)
+    src/core/fps_counter.cpp
+    src/core/frame.cpp
+    src/core/log.cpp
+    src/core/pacer.cpp
+    src/io/recording.cpp
+    src/sources/opencv_sources.cpp
+    src/sources/replay_source.cpp
+    src/sources/source_factory.cpp
+    src/sources/synthetic_source.cpp)
 target_include_directories(fruitfinder_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fruitfinder_core
-    PUBLIC opencv_core
+    PUBLIC opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio
+    PRIVATE fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# Visualisation (HighGUI window, overlays)
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_viz
+    src/viz/overlay.cpp
+    src/viz/viewer.cpp)
+target_link_libraries(fruitfinder_viz
+    PUBLIC fruitfinder_core opencv_highgui
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
 add_executable(fruitfinder
-    src/app/main.cpp)
+    src/app/main.cpp
+    src/app/app_config.cpp)
 target_link_libraries(fruitfinder PRIVATE
     fruitfinder_core
-    fruitfinder_options
-    opencv_imgproc
-    opencv_imgcodecs
-    opencv_videoio
-    opencv_highgui)
+    fruitfinder_viz
+    fruitfinder_options)
 
 # ---------------------------------------------------------------------------
 # Tests

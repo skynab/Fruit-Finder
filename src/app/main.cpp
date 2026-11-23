@@ -1,62 +1,69 @@
-// Fruit-Finder — Phase 0 webcam viewer.
+// Fruit-Finder app — Phase 1: frame sources, viewer, recording and replay.
 //
-// Opens a camera with OpenCV, shows the live image with a measured FPS overlay.
-// Keys: q / Esc = quit, space = pause, s = save snapshot.
+// Run with --help for options; press h in the window for keys.
 
+#include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include <opencv2/core.hpp>
 #include <opencv2/core/utils/logger.hpp>
-#include <opencv2/highgui.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
-#include <opencv2/videoio.hpp>
 
+#include "app_config.hpp"
 #include "fruitfinder/core/clock.hpp"
 #include "fruitfinder/core/fps_counter.hpp"
+#include "fruitfinder/core/frame.hpp"
+#include "fruitfinder/core/log.hpp"
+#include "fruitfinder/core/pacer.hpp"
+#include "fruitfinder/io/recording.hpp"
+#include "fruitfinder/sources/source_factory.hpp"
+#include "fruitfinder/sources/synthetic_source.hpp"
+#include "fruitfinder/viz/overlay.hpp"
+#include "fruitfinder/viz/viewer.hpp"
+
+using namespace fruitfinder;
 
 namespace {
 
-constexpr const char* kWindow = "Fruit-Finder";
-
+// Empty defaults so has() tells us whether an option was given; real defaults live in
+// AppConfig and the optional --config file.
 constexpr const char* kKeys =
-    "{help h usage ? |     | show this help}"
-    "{camera c       | 0   | camera index}"
-    "{backend b      | any | capture backend: any, msmf, dshow (Windows), v4l2 (Linux), avfoundation (macOS)}"
-    "{width          | 0   | requested frame width (0 = camera default)}"
-    "{height         | 0   | requested frame height (0 = camera default)}"
-    "{frames n       | 0   | stop after this many frames (0 = run until quit)}"
-    "{headless       |     | run without a window (prints FPS to the console)}";
+    "{help h usage ? |  | show this help}"
+    "{config         |  | YAML config file with default settings}"
+    "{source s       |  | webcam[:N], video:PATH, images:DIR, replay:DIR, synthetic[:SCENE] (default webcam:0)}"
+    "{backend b      |  | webcam backend: any, msmf, dshow, v4l2, avfoundation}"
+    "{width          |  | requested webcam width}"
+    "{height         |  | requested webcam height}"
+    "{camera_fps     |  | requested webcam frame rate}"
+    "{images_fps     |  | frame rate for image folders (default 30)}"
+    "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
+    "{loop           |  | restart file sources when they end}"
+    "{mono           |  | convert frames to 8-bit grayscale, like OptiTrack cameras}"
+    "{record         |  | record every frame into this folder}"
+    "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
+    "{ground_truth   |  | synthetic sources: write ground truth CSV to this file}"
+    "{frames n       |  | stop after this many frames}"
+    "{headless       |  | run without a window}";
 
-bool parseBackend(const std::string& name, int& api) {
-    if (name == "any") {
-        api = cv::CAP_ANY;
-    } else if (name == "msmf") {
-        api = cv::CAP_MSMF;
-    } else if (name == "dshow") {
-        api = cv::CAP_DSHOW;
-    } else if (name == "v4l2") {
-        api = cv::CAP_V4L2;
-    } else if (name == "avfoundation") {
-        api = cv::CAP_AVFOUNDATION;
-    } else {
-        return false;
-    }
-    return true;
-}
-
-void drawOverlay(cv::Mat& img, const std::string& text) {
-    constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
-    constexpr double kScale = 0.6;
-    constexpr int kThickness = 1;
-    int baseline = 0;
-    const cv::Size ts = cv::getTextSize(text, kFont, kScale, kThickness, &baseline);
-    const cv::Point org(10, 10 + ts.height);
-    cv::rectangle(img, cv::Point(org.x - 6, org.y - ts.height - 6),
-                  cv::Point(org.x + ts.width + 6, org.y + baseline + 4), cv::Scalar(0, 0, 0),
-                  cv::FILLED);
-    cv::putText(img, text, org, kFont, kScale, cv::Scalar(0, 255, 0), kThickness, cv::LINE_AA);
+void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
+    if (a.has("source")) c.source = a.get<std::string>("source");
+    if (a.has("backend")) c.backend = a.get<std::string>("backend");
+    if (a.has("width")) c.width = a.get<int>("width");
+    if (a.has("height")) c.height = a.get<int>("height");
+    if (a.has("camera_fps")) c.camera_fps = a.get<double>("camera_fps");
+    if (a.has("images_fps")) c.images_fps = a.get<double>("images_fps");
+    if (a.has("speed")) c.speed = a.get<double>("speed");
+    if (a.has("loop")) c.loop = true;
+    if (a.has("mono")) c.mono = true;
+    if (a.has("record")) c.record = a.get<std::string>("record");
+    if (a.has("record_dir")) c.record_dir = a.get<std::string>("record_dir");
+    if (a.has("ground_truth")) c.ground_truth = a.get<std::string>("ground_truth");
+    if (a.has("frames")) c.frames = a.get<int>("frames");
+    if (a.has("headless")) c.headless = true;
 }
 
 }  // namespace
@@ -65,115 +72,271 @@ int main(int argc, char** argv) {
     cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_WARNING);
 
     cv::CommandLineParser args(argc, argv, kKeys);
-    args.about("Fruit-Finder webcam viewer (Phase 0)");
+    args.about("Fruit-Finder (Phase 1): play, view and record frame sources");
     if (args.has("help")) {
         args.printMessage();
+        std::printf("\n%s", viewerHelpText());
         return 0;
     }
 
-    const int camera = args.get<int>("camera");
-    const std::string backend_name = args.get<std::string>("backend");
-    const int width = args.get<int>("width");
-    const int height = args.get<int>("height");
-    const int max_frames = args.get<int>("frames");
-    const bool headless = args.has("headless");
+    AppConfig cfg;
+    if (args.has("config") && !loadAppConfig(args.get<std::string>("config"), cfg)) {
+        return 2;
+    }
+    applyArgs(args, cfg);
     if (!args.check()) {
         args.printErrors();
         return 2;
     }
 
-    int api = cv::CAP_ANY;
-    if (!parseBackend(backend_name, api)) {
-        std::fprintf(stderr, "Unknown backend '%s' (use any, msmf, dshow, v4l2 or avfoundation)\n",
-                     backend_name.c_str());
+    // ---------------------------------------------------------------- source
+    const auto spec = parseSourceSpec(cfg.source);
+    if (!spec) {
         return 2;
     }
+    const auto api = parseCaptureBackend(cfg.backend);
+    if (!api) {
+        logError("Unknown backend '" + cfg.backend +
+                 "' (use any, msmf, dshow, v4l2 or avfoundation)");
+        return 2;
+    }
+    SourceOptions opts;
+    opts.camera.api = *api;
+    opts.camera.width = cfg.width;
+    opts.camera.height = cfg.height;
+    opts.camera.fps = cfg.camera_fps;
+    opts.images_fps = cfg.images_fps;
+    opts.ground_truth_csv = cfg.ground_truth;
 
-    cv::VideoCapture cap;
-    if (!cap.open(camera, api)) {
-        std::fprintf(stderr, "Could not open camera %d with backend '%s'\n", camera,
-                     backend_name.c_str());
+    FrameSourcePtr source = makeSource(*spec, opts);
+    if (!source || !source->open()) {
         return 1;
     }
-    if (width > 0) {
-        cap.set(cv::CAP_PROP_FRAME_WIDTH, width);
-    }
-    if (height > 0) {
-        cap.set(cv::CAP_PROP_FRAME_HEIGHT, height);
+    auto* synthetic = dynamic_cast<SyntheticSource*>(source.get());
+    logInfo(cv::format("Source: %s, %dx%d %s, %.1f fps%s", source->describe().c_str(),
+                       source->resolution().width, source->resolution().height,
+                       toString(source->format()), source->nominalFps(),
+                       source->frameCount() > 0
+                           ? cv::format(", %lld frames",
+                                        static_cast<long long>(source->frameCount()))
+                                 .c_str()
+                           : ""));
+
+    // ---------------------------------------------------------------- recording
+    Recorder recorder;
+    const auto startRecording = [&](const std::string& dir) {
+        RecordingInfo info;
+        info.size = source->resolution();
+        info.format = cfg.mono ? PixelFormat::Mono8 : source->format();
+        info.nominal_fps = source->nominalFps();
+        info.source = source->describe();
+        if (recorder.open(dir, info)) {
+            logInfo("Recording to " + recorder.dir().string());
+        }
+    };
+    const auto stopRecording = [&]() {
+        if (recorder.isOpen()) {
+            recorder.close();
+            logInfo(cv::format("Saved %lld frames to %s",
+                               static_cast<long long>(recorder.framesWritten()),
+                               recorder.dir().string().c_str()));
+        }
+    };
+    if (!cfg.record.empty()) {
+        startRecording(cfg.record);
+        if (!recorder.isOpen()) {
+            return 1;
+        }
     }
 
-    std::printf("Camera %d opened: backend=%s, %dx%d, reported fps=%.1f\n", camera,
-                cap.getBackendName().c_str(),
-                static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH)),
-                static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT)),
-                cap.get(cv::CAP_PROP_FPS));
-
-    if (!headless) {
-        cv::namedWindow(kWindow, cv::WINDOW_AUTOSIZE);
+    // ---------------------------------------------------------------- main loop
+    std::unique_ptr<Viewer> viewer;
+    if (!cfg.headless) {
+        viewer = std::make_unique<Viewer>("Fruit-Finder");
     }
 
-    fruitfinder::FpsCounter fps(1.0);
-    cv::Mat frame;
+    const bool live = source->isLive();
+    Pacer pacer(cfg.speed);
+    FpsCounter shown_fps(1.0);   // how fast we are processing (wall clock)
+    FpsCounter source_fps(1.0);  // frame rate according to frame timestamps
+    Frame frame;
     cv::Mat view;
-    long long frame_count = 0;
-    int64_t first_ns = 0;
-    int64_t last_ns = 0;
+    long long frames_read = 0;
+    int64_t first_wall_ns = 0;
     int64_t last_print_ns = 0;
+    bool have_frame = false;
     bool paused = false;
+    bool step = false;
+    bool overlay = true;
+    bool show_truth = true;
+
+    const auto seekTo = [&](int64_t target) {
+        if (!source->seekable()) {
+            return;
+        }
+        const int64_t count = source->frameCount();
+        target = std::max<int64_t>(0, target);
+        if (count > 0) {
+            target = std::min(target, count - 1);
+        }
+        if (source->seek(target)) {
+            pacer.reset();
+            source_fps.reset();
+            step = true;  // show the frame we landed on, even when paused
+        }
+    };
+    const auto oneSecond = [&]() {
+        return std::max<int64_t>(1, static_cast<int64_t>(source->nominalFps() + 0.5));
+    };
 
     while (true) {
-        if (!paused) {
-            if (!cap.read(frame) || frame.empty()) {
-                std::fprintf(stderr, "Camera stopped delivering frames\n");
-                break;
-            }
-            last_ns = fruitfinder::nowNs();
-            if (frame_count == 0) {
-                first_ns = last_ns;
-                last_print_ns = last_ns;
-            }
-            fps.tick(last_ns);
-            ++frame_count;
-        }
-
-        if (headless) {
-            if (last_ns - last_print_ns >= fruitfinder::secondsToNs(1.0)) {
-                std::printf("frame %lld  %.1f fps\n", frame_count, fps.fps());
-                last_print_ns = last_ns;
-            }
-        } else {
-            frame.copyTo(view);
-            drawOverlay(view, cv::format("%.1f fps  %dx%d  frame %lld%s", fps.fps(), frame.cols,
-                                         frame.rows, frame_count, paused ? "  [PAUSED]" : ""));
-            cv::imshow(kWindow, view);
-
-            const int key = cv::waitKey(paused ? 30 : 1) & 0xFF;
-            if (key == 'q' || key == 27) {
-                break;
-            }
-            if (key == ' ') {
-                paused = !paused;
-            } else if (key == 's') {
-                const std::string path = cv::format("snapshot_%06lld.png", frame_count);
-                if (cv::imwrite(path, frame)) {
-                    std::printf("Saved %s\n", path.c_str());
+        if (!paused || step || !have_frame) {
+            step = false;
+            if (!source->read(frame)) {
+                if (cfg.loop && source->seekable() && source->seek(0) && source->read(frame)) {
+                    pacer.reset();
+                    source_fps.reset();
+                } else {
+                    if (!live) {
+                        logInfo("End of source");
+                    } else {
+                        logError("Source stopped delivering frames");
+                    }
+                    break;
                 }
             }
-            if (cv::getWindowProperty(kWindow, cv::WND_PROP_VISIBLE) < 1) {
-                break;  // window closed with the X button
+            if (cfg.mono && frame.format != PixelFormat::Mono8) {
+                convertImage(frame.image, PixelFormat::Mono8, frame.image);
+                frame.format = PixelFormat::Mono8;
+            }
+            if (!live && !paused) {
+                pacer.wait(frame.t_ns);
+            }
+            const int64_t now = nowNs();
+            if (frames_read == 0) {
+                first_wall_ns = now;
+                last_print_ns = now;
+            }
+            ++frames_read;
+            have_frame = true;
+            shown_fps.tick(now);
+            source_fps.tick(frame.t_ns);
+            if (recorder.isOpen()) {
+                recorder.write(frame);
             }
         }
 
-        if (max_frames > 0 && frame_count >= max_frames) {
+        if (!viewer) {
+            const int64_t now = nowNs();
+            if (now - last_print_ns >= secondsToNs(1.0)) {
+                logInfo(cv::format("frame %llu  t=%.3f s  processing %.1f fps  source %.1f fps",
+                                   static_cast<unsigned long long>(frame.id),
+                                   nsToSeconds(frame.t_ns), shown_fps.fps(), source_fps.fps()));
+                last_print_ns = now;
+            }
+        } else {
+            if (frame.image.channels() == 1) {
+                cv::cvtColor(frame.image, view, cv::COLOR_GRAY2BGR);
+            } else {
+                frame.image.copyTo(view);
+            }
+            if (synthetic && show_truth) {
+                drawGroundTruth(view, synthetic->groundTruth());
+            }
+            if (overlay) {
+                std::vector<std::string> lines;
+                lines.push_back(source->describe());
+                std::string pos = cv::format("frame %llu", static_cast<unsigned long long>(frame.id));
+                if (source->frameCount() > 0) {
+                    pos += cv::format("  (%lld / %lld)",
+                                      static_cast<long long>(source->position()),
+                                      static_cast<long long>(source->frameCount()));
+                }
+                lines.push_back(pos + cv::format("   t = %.3f s", nsToSeconds(frame.t_ns)));
+                lines.push_back(cv::format("source %.1f fps   shown %.1f fps", source_fps.fps(),
+                                           shown_fps.fps()));
+                std::string state = paused ? "PAUSED" : "playing";
+                if (!live) {
+                    state += pacer.speed() > 0 ? cv::format("  %.2gx", pacer.speed())
+                                               : std::string("  fast");
+                }
+                if (recorder.isOpen()) {
+                    state += cv::format("   REC %lld", static_cast<long long>(recorder.framesWritten()));
+                }
+                lines.push_back(state + "   (h = help)");
+                drawInfoPanel(view, lines);
+            }
+            viewer->show(view);
+
+            bool quit = false;
+            switch (viewer->poll(paused ? 30 : 1)) {
+                case ViewerCommand::Quit:
+                    quit = true;
+                    break;
+                case ViewerCommand::TogglePause:
+                    paused = !paused;
+                    pacer.reset();
+                    break;
+                case ViewerCommand::StepForward:
+                    paused = true;
+                    step = true;
+                    break;
+                case ViewerCommand::StepBack:
+                    paused = true;
+                    seekTo(source->position() - 2);  // position() is the *next* frame
+                    break;
+                case ViewerCommand::SeekForward:
+                    seekTo(source->position() - 1 + oneSecond());
+                    break;
+                case ViewerCommand::SeekBack:
+                    seekTo(source->position() - 1 - oneSecond());
+                    break;
+                case ViewerCommand::ToggleOverlay:
+                    overlay = !overlay;
+                    break;
+                case ViewerCommand::ToggleGroundTruth:
+                    show_truth = !show_truth;
+                    break;
+                case ViewerCommand::Snapshot: {
+                    const std::string path =
+                        cv::format("snapshot_%06llu.png", static_cast<unsigned long long>(frame.id));
+                    if (cv::imwrite(path, frame.image)) {
+                        logInfo("Saved " + path);
+                    }
+                    break;
+                }
+                case ViewerCommand::ToggleRecord:
+                    if (recorder.isOpen()) {
+                        stopRecording();
+                    } else {
+                        startRecording(timestampedRecordingDir(cfg.record_dir).string());
+                    }
+                    break;
+                case ViewerCommand::ToggleFast:
+                    pacer.setSpeed(pacer.speed() > 0 ? 0.0 : (cfg.speed > 0 ? cfg.speed : 1.0));
+                    break;
+                case ViewerCommand::Help:
+                    std::printf("%s", viewerHelpText());
+                    break;
+                case ViewerCommand::None:
+                    break;
+            }
+            if (quit || !viewer->isOpen()) {
+                break;
+            }
+        }
+
+        if (cfg.frames > 0 && frames_read >= cfg.frames) {
             break;
         }
     }
 
-    cap.release();
-    cv::destroyAllWindows();
+    stopRecording();
+    source->close();
+    viewer.reset();
 
-    const double elapsed_s = fruitfinder::nsToSeconds(last_ns - first_ns);
-    std::printf("Captured %lld frames in %.2f s (average %.1f fps)\n", frame_count, elapsed_s,
-                elapsed_s > 0 ? static_cast<double>(frame_count - 1) / elapsed_s : 0.0);
+    const double elapsed = nsToSeconds(nowNs() - first_wall_ns);
+    logInfo(cv::format("Processed %lld frames in %.2f s (%.1f fps)", frames_read, elapsed,
+                       elapsed > 0 ? static_cast<double>(frames_read) / elapsed : 0.0));
     return 0;
 }

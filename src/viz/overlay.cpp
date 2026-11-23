@@ -1,0 +1,59 @@
+#include "fruitfinder/viz/overlay.hpp"
+
+#include <algorithm>
+
+#include <opencv2/imgproc.hpp>
+
+namespace fruitfinder {
+
+cv::Scalar idColor(int id) {
+    static const cv::Scalar kPalette[] = {
+        {75, 25, 230},  {75, 180, 60},  {25, 225, 255}, {200, 130, 0},  {48, 130, 245},
+        {180, 30, 145}, {240, 240, 70}, {230, 50, 240}, {60, 245, 210}, {212, 190, 250},
+    };
+    constexpr int n = static_cast<int>(sizeof(kPalette) / sizeof(kPalette[0]));
+    return kPalette[((id % n) + n) % n];
+}
+
+void drawInfoPanel(cv::Mat& bgr, const std::vector<std::string>& lines) {
+    if (lines.empty() || bgr.empty()) {
+        return;
+    }
+    constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
+    constexpr double kScale = 0.5;
+    constexpr int kThick = 1;
+    constexpr int kPad = 6;
+    int baseline = 0;
+    int width = 0;
+    int line_h = 0;
+    for (const auto& l : lines) {
+        const cv::Size ts = cv::getTextSize(l, kFont, kScale, kThick, &baseline);
+        width = std::max(width, ts.width);
+        line_h = std::max(line_h, ts.height + baseline + 4);
+    }
+    const cv::Rect panel =
+        cv::Rect(4, 4, width + 2 * kPad, line_h * static_cast<int>(lines.size()) + kPad) &
+        cv::Rect(0, 0, bgr.cols, bgr.rows);
+    cv::Mat roi = bgr(panel);
+    cv::Mat dark(roi.size(), roi.type(), cv::Scalar::all(0));
+    cv::addWeighted(roi, 0.4, dark, 0.6, 0.0, roi);
+    int y = panel.y + kPad / 2;
+    for (const auto& l : lines) {
+        y += line_h;
+        cv::putText(bgr, l, {panel.x + kPad, y - baseline - 2}, kFont, kScale,
+                    cv::Scalar(255, 255, 255), kThick, cv::LINE_AA);
+    }
+}
+
+void drawGroundTruth(cv::Mat& bgr, const std::vector<GroundTruth>& truth) {
+    for (const auto& g : truth) {
+        const cv::Scalar c = idColor(g.object_id);
+        cv::rectangle(bgr, cv::Rect(g.box), c, 1, cv::LINE_AA);
+        cv::circle(bgr, cv::Point(g.center), 2, c, cv::FILLED, cv::LINE_AA);
+        cv::putText(bgr, cv::format("%d %s", g.object_id, g.label.c_str()),
+                    cv::Point(static_cast<int>(g.box.x), static_cast<int>(g.box.y) - 4),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.45, c, 1, cv::LINE_AA);
+    }
+}
+
+}  // namespace fruitfinder

@@ -1,0 +1,38 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+
+namespace fruitfinder {
+
+/// Settings for the fruitfinder app. Defaults here, overridden by a YAML config file
+/// (--config), overridden in turn by command-line options.
+struct AppConfig {
+    std::string source = "webcam:0";
+
+    // Webcam
+    std::string backend = "any";
+    int width = 0;
+    int height = 0;
+    double camera_fps = 0.0;
+
+    // File-like sources
+    double images_fps = 30.0;
+    double speed = 1.0;  ///< playback speed; 0 = as fast as possible
+    bool loop = false;
+
+    // Processing / output
+    bool mono = false;             ///< convert every frame to Mono8 (simulates OptiTrack)
+    std::string record;            ///< record from the start into this folder
+    std::string record_dir = "recordings";  ///< base folder for the 'r' key
+    std::string ground_truth;      ///< synthetic: write ground truth CSV here
+    int64_t frames = 0;            ///< stop after N frames (0 = no limit)
+    bool headless = false;
+};
+
+/// Read values present in @p path into @p cfg. Returns false (and logs) on error.
+bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg);
+
+}  // namespace fruitfinder

@@ -1,0 +1,274 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <fstream>
+
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include "fruitfinder/sources/synthetic_source.hpp"
+#include "test_utils.hpp"
+
+using namespace fruitfinder;
+
+namespace {
+
+SynthScene oneObjectScene(SynthMotion motion, double fps = 30.0) {
+    SynthScene s;
+    s.width = 320;
+    s.height = 240;
+    s.fps = fps;
+    s.frames = 0;
+    SynthObject o;
+    o.label = "apple";
+    o.size = {20, 20};
+    o.motion = motion;
+    o.position = {100, 100};
+    o.velocity = {50, 0};
+    s.objects.push_back(o);
+    return s;
+}
+
+double maxAbsDiff(const cv::Mat& a, const cv::Mat& b) {
+    double mx = 0;
+    cv::Mat diff;
+    cv::absdiff(a, b, diff);
+    cv::minMaxLoc(diff.reshape(1), nullptr, &mx);
+    return mx;
+}
+
+}  // namespace
+
+TEST(ReflectInto, BouncesBetweenWalls) {
+    EXPECT_DOUBLE_EQ(reflectInto(5, 0, 10), 5);
+    EXPECT_DOUBLE_EQ(reflectInto(12, 0, 10), 8);   // bounced off 10
+    EXPECT_DOUBLE_EQ(reflectInto(-3, 0, 10), 3);   // bounced off 0
+    EXPECT_DOUBLE_EQ(reflectInto(25, 0, 10), 5);   // 0->10->0->5
+    EXPECT_DOUBLE_EQ(reflectInto(7, 4, 4), 4);     // degenerate range
+}
+
+TEST(SynthMotion, LinearMovesAtConstantVelocity) {
+    const SynthScene s = oneObjectScene(SynthMotion::Linear);
+    const auto p = objectPosition(s.objects[0], 1.0, {s.width, s.height});
+    EXPECT_NEAR(p.x, 150.f, 1e-3);
+    EXPECT_NEAR(p.y, 100.f, 1e-3);
+}
+
+TEST(SynthMotion, LinearStaysInsideFrame) {
+    SynthScene s = oneObjectScene(SynthMotion::Linear);
+    s.objects[0].velocity = {733, -511};
+    for (int i = 0; i < 1000; ++i) {
+        const auto p = objectPosition(s.objects[0], i * 0.0137, {s.width, s.height});
+        EXPECT_GE(p.x, 10.f - 1e-3f);
+        EXPECT_LE(p.x, s.width - 10.f + 1e-3f);
+        EXPECT_GE(p.y, 10.f - 1e-3f);
+        EXPECT_LE(p.y, s.height - 10.f + 1e-3f);
+    }
+}
+
+TEST(SynthMotion, CircleKeepsRadius) {
+    SynthScene s = oneObjectScene(SynthMotion::Circle);
+    s.objects[0].radius = 40;
+    for (double t = 0; t < 5; t += 0.1) {
+        const auto p = objectPosition(s.objects[0], t, {s.width, s.height});
+        EXPECT_NEAR(std::hypot(p.x - 100.f, p.y - 100.f), 40.f, 1e-3);
+    }
+}
+
+TEST(SynthMotion, BallisticNeverGoesBelowFloorAndBounces) {
+    SynthScene s = oneObjectScene(SynthMotion::Ballistic);
+    s.objects[0].velocity = {0, -200};
+    s.objects[0].gravity = 800;
+    const float floor_y = s.height - 10.f;
+    float max_y = 0.f;
+    float min_y_late = 1e9f;
+    for (double t = 0; t < 10; t += 0.001) {
+        const auto p = objectPosition(s.objects[0], t, {s.width, s.height});
+        EXPECT_LE(p.y, floor_y + 1e-2f);
+        max_y = std::max(max_y, p.y);
+        if (t > 5) min_y_late = std::min(min_y_late, p.y);
+    }
+    EXPECT_NEAR(max_y, floor_y, 0.5f);  // reaches the floor
+    EXPECT_LT(min_y_late, floor_y - 50.f);  // still bouncing (elastic) later on
+}
+
+TEST(SyntheticSource, TimestampsFollowFps) {
+    SyntheticSource src(oneObjectScene(SynthMotion::Linear, 500.0));
+    ASSERT_TRUE(src.open());
+    Frame f;
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(src.read(f));
+        EXPECT_EQ(f.id, static_cast<uint64_t>(i));
+        EXPECT_EQ(f.t_ns, static_cast<int64_t>(i) * 2'000'000);
+    }
+}
+
+TEST(SyntheticSource, StopsAfterFrameCount) {
+    SynthScene s = oneObjectScene(SynthMotion::Linear);
+    s.frames = 3;
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    EXPECT_EQ(src.frameCount(), 3);
+    Frame f;
+    EXPECT_TRUE(src.read(f));
+    EXPECT_TRUE(src.read(f));
+    EXPECT_TRUE(src.read(f));
+    EXPECT_FALSE(src.read(f));
+}
+
+TEST(SyntheticSource, DeterministicIncludingAfterSeek) {
+    SynthScene s = defaultScene();
+    s.noise_sigma = 5.0;
+    SyntheticSource a(s);
+    SyntheticSource b(s);
+    ASSERT_TRUE(a.open());
+    ASSERT_TRUE(b.open());
+    Frame fa, fb;
+    for (int i = 0; i < 6; ++i) {
+        ASSERT_TRUE(a.read(fa));
+    }
+    ASSERT_TRUE(b.seek(5));
+    ASSERT_TRUE(b.read(fb));
+    EXPECT_EQ(fa.id, fb.id);
+    EXPECT_EQ(maxAbsDiff(fa.image, fb.image), 0.0);
+}
+
+TEST(SyntheticSource, FramesAreIndependentBuffers) {
+    SyntheticSource src(defaultScene());
+    ASSERT_TRUE(src.open());
+    Frame f1, f2;
+    ASSERT_TRUE(src.read(f1));
+    const cv::Mat keep = f1.image;
+    const cv::Mat copy = f1.image.clone();
+    ASSERT_TRUE(src.read(f2));
+    EXPECT_EQ(maxAbsDiff(keep, copy), 0.0);  // reading again did not overwrite frame 1
+}
+
+TEST(SyntheticSource, GroundTruthIsSameAtAnyFrameRate) {
+    SynthScene slow = defaultScene();
+    SynthScene fast = defaultScene();
+    slow.fps = 30;
+    fast.fps = 600;  // 20x the rate: frame 20k at 600 fps == frame k at 30 fps
+    SyntheticSource a(slow);
+    SyntheticSource b(fast);
+    ASSERT_TRUE(a.open());
+    ASSERT_TRUE(b.open());
+    ASSERT_TRUE(a.seek(7));
+    ASSERT_TRUE(b.seek(140));
+    Frame f;
+    ASSERT_TRUE(a.read(f));
+    ASSERT_TRUE(b.read(f));
+    ASSERT_EQ(a.groundTruth().size(), b.groundTruth().size());
+    for (size_t i = 0; i < a.groundTruth().size(); ++i) {
+        EXPECT_NEAR(a.groundTruth()[i].center.x, b.groundTruth()[i].center.x, 1e-3);
+        EXPECT_NEAR(a.groundTruth()[i].center.y, b.groundTruth()[i].center.y, 1e-3);
+    }
+}
+
+TEST(SyntheticSource, GroundTruthBoxMatchesDrawnPixels) {
+    SynthScene s = oneObjectScene(SynthMotion::Linear);
+    s.background = cv::Scalar::all(0);
+    s.objects[0].color = {0, 0, 255};
+    s.objects[0].size = {40, 24};
+    s.objects[0].angle_deg = 30;
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    Frame f;
+    ASSERT_TRUE(src.read(f));
+    cv::Mat ch[3];
+    cv::split(f.image, ch);
+    const cv::Rect drawn = cv::boundingRect(ch[2] > 0);
+    const cv::Rect2f truth = src.groundTruth()[0].box;
+    EXPECT_NEAR(drawn.x, truth.x, 2.0);
+    EXPECT_NEAR(drawn.y, truth.y, 2.0);
+    EXPECT_NEAR(drawn.width, truth.width, 3.0);
+    EXPECT_NEAR(drawn.height, truth.height, 3.0);
+}
+
+TEST(SyntheticSource, MonoFormatAndMotionBlur) {
+    SynthScene s = defaultScene();
+    s.format = PixelFormat::Mono8;
+    s.exposure_s = 0.01;
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    Frame f;
+    ASSERT_TRUE(src.read(f));
+    EXPECT_EQ(f.format, PixelFormat::Mono8);
+    EXPECT_EQ(f.image.type(), CV_8UC1);
+    EXPECT_EQ(f.image.size(), cv::Size(s.width, s.height));
+}
+
+TEST(SyntheticSource, ClusterAndBananaHaveSensibleBoxes) {
+    SyntheticSource src(defaultScene());
+    ASSERT_TRUE(src.open());
+    Frame f;
+    ASSERT_TRUE(src.read(f));
+    for (const auto& g : src.groundTruth()) {
+        EXPECT_GT(g.box.width, 0.f) << g.label;
+        EXPECT_GT(g.box.height, 0.f) << g.label;
+        EXPECT_TRUE(g.box.contains(g.center)) << g.label;
+    }
+}
+
+TEST(SyntheticSource, WritesGroundTruthCsv) {
+    test::TempDir tmp;
+    const auto csv = tmp.path() / "gt.csv";
+    SynthScene s = defaultScene();
+    s.frames = 4;
+    {
+        SyntheticSource src(s, csv);
+        ASSERT_TRUE(src.open());
+        Frame f;
+        while (src.read(f)) {
+        }
+        src.close();
+    }
+    std::ifstream in(csv);
+    std::string line;
+    int rows = 0;
+    std::getline(in, line);
+    EXPECT_EQ(line.rfind("frame,t_ns,object_id", 0), 0u);
+    while (std::getline(in, line)) {
+        ++rows;
+    }
+    EXPECT_EQ(rows, 4 * static_cast<int>(s.objects.size()));
+}
+
+TEST(LoadScene, ParsesYaml) {
+    test::TempDir tmp;
+    const auto path = tmp.path() / "scene.yaml";
+    {
+        std::ofstream f(path);
+        f << "%YAML:1.0\n---\n"
+             "width: 800\nheight: 600\nfps: 240\nduration_s: 2.5\nformat: Mono8\n"
+             "background: 30\nnoise_sigma: 1.5\n"
+             "objects:\n"
+             "  - label: banana\n    shape: banana\n    size: [120, 30]\n"
+             "    color: [40, 220, 240]\n    motion: ballistic\n"
+             "    position: [100, 300]\n    velocity: [200, -400]\n    gravity: 900\n"
+             "  - label: orange\n    motion: circle\n    radius: 50\n";
+    }
+    const auto scene = loadScene(path);
+    ASSERT_TRUE(scene.has_value());
+    EXPECT_EQ(scene->width, 800);
+    EXPECT_EQ(scene->fps, 240.0);
+    EXPECT_EQ(scene->frames, 600);
+    EXPECT_EQ(scene->format, PixelFormat::Mono8);
+    EXPECT_EQ(scene->background, cv::Scalar(30, 30, 30));
+    ASSERT_EQ(scene->objects.size(), 2u);
+    EXPECT_EQ(scene->objects[0].shape, SynthShape::Banana);
+    EXPECT_EQ(scene->objects[0].motion, SynthMotion::Ballistic);
+    EXPECT_FLOAT_EQ(scene->objects[0].velocity.y, -400.f);
+    EXPECT_EQ(scene->objects[1].motion, SynthMotion::Circle);
+    EXPECT_FLOAT_EQ(scene->objects[1].radius, 50.f);
+}
+
+TEST(LoadScene, RejectsUnknownShape) {
+    test::TempDir tmp;
+    const auto path = tmp.path() / "bad.yaml";
+    {
+        std::ofstream f(path);
+        f << "%YAML:1.0\n---\nobjects:\n  - shape: hexagon\n";
+    }
+    EXPECT_FALSE(loadScene(path).has_value());
+}
