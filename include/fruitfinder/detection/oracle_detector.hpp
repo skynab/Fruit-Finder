@@ -21,7 +21,10 @@ public:
         float false_positives = 0.f;      ///< mean number of random false boxes per frame
         float score = 0.9f;               ///< score of true detections
         float min_visible = 0.5f;         ///< skip objects with less of their box on-image
-        float latency_ms = 0.f;           ///< simulated inference time (sleeps in detect())
+        float latency_ms = 0.f;           ///< simulated inference time: detect() busy-waits this
+                                          ///< long, like a real network keeping a core busy
+                                          ///< (sleeping overshoots badly on some OSes, e.g.
+                                          ///< macOS timer coalescing on CI runners)
         uint64_t seed = 1;
     };
 

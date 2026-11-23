@@ -11,8 +11,13 @@ namespace fruitfinder {
 
 std::vector<Detection> OracleDetector::detect(const Frame& frame) {
     if (opts_.latency_ms > 0.f) {
-        std::this_thread::sleep_for(std::chrono::microseconds(
-            static_cast<int64_t>(opts_.latency_ms * 1000.f)));
+        // Busy-wait rather than sleep: a sleep of 20 ms took ~50 ms on macOS CI runners
+        // (timer coalescing), which silently halved the simulated detector rate.
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::microseconds(static_cast<int64_t>(opts_.latency_ms * 1000.f));
+        while (std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
     }
     std::vector<Detection> out;
     const cv::Size size = frame.image.size();
