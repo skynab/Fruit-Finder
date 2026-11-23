@@ -1,0 +1,17 @@
+%YAML:1.0
+---
+# Custom YOLOX-Tiny (416x416) trained on Fruit-Finder's 10 fruit classes.
+#   fruitfinder --detector=dnn:config/models/fruit_yolox_tiny.yaml
+# (Keep comments on their own lines: OpenCV's YAML reader keeps trailing comments.)
+
+# Model path, relative to this file
+model: ../../models/fruit_yolox_tiny.onnx
+arch: yolox
+input_width: 416
+input_height: 416
+# Order must match FruitClass / the training exp (category ids 1..10)
+class_names: [banana, apple, orange, lemon, grape, blueberry, strawberry, pineapple, watermelon, pear]
+score_threshold: 0.30
+nms_threshold: 0.45
+fruit_only: 1
+backend: cpu

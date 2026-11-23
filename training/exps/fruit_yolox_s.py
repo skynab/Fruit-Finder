@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+# YOLOX-S experiment for Fruit-Finder's 10 fruit classes (YOLOX: Apache-2.0).
+#
+# Train (from a YOLOX checkout, see training/README.md):
+#   python tools/train.py -f <Fruit-Finder>/training/exps/fruit_yolox_s.py -d 1 -b 16 --fp16 \
+#          -c yolox_s.pth        # optional: start from the COCO-pretrained weights
+#
+# Dataset: COCO 2017 layout (train2017/, val2017/, annotations/instances_*2017.json), e.g.
+# from fruitfinder_dataset and/or training/merge_coco.py. Point FRUIT_DATA at it.
+
+import os
+
+from yolox.exp import Exp as BaseExp
+
+# Must match FruitClass order (ids 1..10) and config/models/fruit_yolox_*.yaml.
+FRUIT_CLASSES = ("banana", "apple", "orange", "lemon", "grape", "blueberry", "strawberry",
+                 "pineapple", "watermelon", "pear")
+
+
+class Exp(BaseExp):
+    def __init__(self):
+        super().__init__()
+        # Model size: YOLOX-S
+        self.depth = 0.33
+        self.width = 0.50
+        self.num_classes = len(FRUIT_CLASSES)
+
+        # Data
+        self.data_dir = os.environ.get("FRUIT_DATA", "datasets/fruit")
+        self.train_ann = "instances_train2017.json"
+        self.val_ann = "instances_val2017.json"
+        self.input_size = (640, 640)
+        self.test_size = (640, 640)
+        self.multiscale_range = 5
+
+        # Augmentation. The data already mixes colour and grayscale images; keep colour
+        # jitter moderate so grayscale (OptiTrack) frames stay in distribution.
+        self.mosaic_prob = 1.0
+        self.mixup_prob = 0.5
+        self.hsv_prob = 0.5
+        self.flip_prob = 0.5
+        self.degrees = 15.0
+
+        # Schedule
+        self.max_epoch = 60
+        self.no_aug_epochs = 10
+        self.warmup_epochs = 3
+        self.eval_interval = 5
+        self.save_history_ckpt = False
+
+        self.exp_name = os.path.splitext(os.path.basename(__file__))[0]

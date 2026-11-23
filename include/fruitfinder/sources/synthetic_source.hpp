@@ -60,6 +60,8 @@ struct SynthScene {
     int64_t frames = 0;                     ///< 0 = unlimited
     PixelFormat format = PixelFormat::BGR8;
     cv::Scalar background{60, 60, 60};      ///< BGR
+    cv::Mat background_image;               ///< optional: used instead of `background`
+                                            ///< (resized to width x height); not in YAML
     double background_texture = 0.0;        ///< 0..1: static blotches/grain on the background
     bool shaded = true;                     ///< 3-D shading + surface texture (false = flat)
     bool shadows = true;                    ///< soft drop shadows (shaded mode only)

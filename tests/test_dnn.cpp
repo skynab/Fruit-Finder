@@ -93,6 +93,20 @@ TEST(DnnConfig, LoadsShippedModelConfigs) {
     }
 }
 
+TEST(DnnConfig, LoadsCustomFruitModelConfigs) {
+    for (const char* name : {"fruit_yolox_s.yaml", "fruit_yolox_tiny.yaml"}) {
+        SCOPED_TRACE(name);
+        const auto cfg = loadDnnConfig(kSourceDir / "config" / "models" / name);
+        ASSERT_TRUE(cfg.has_value());
+        ASSERT_EQ(cfg->class_names.size(), static_cast<size_t>(kFruitClassCount));
+        // Model class index i must be FruitClass i (matches the training category ids).
+        for (int i = 0; i < kFruitClassCount; ++i) {
+            EXPECT_EQ(parseFruitClass(cfg->class_names[static_cast<size_t>(i)]),
+                      static_cast<FruitClass>(i));
+        }
+    }
+}
+
 // Runs only when the model has been downloaded (cmake -P tools/download_models.cmake).
 TEST(DnnDetector, RunsYoloXNanoIfPresent) {
     auto cfg = loadDnnConfig(kSourceDir / "config" / "models" / "yolox_nano_coco.yaml");

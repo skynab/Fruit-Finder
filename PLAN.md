@@ -394,6 +394,18 @@ track CSV has the same information), real-fruit webcam check. Findings:
 accuracy target (e.g. mAP@0.5 per class); grayscale model is evaluated separately; per-frame
 detector time is benchmarked on this machine.
 
+**Status: data tooling done; training not yet run.**
+- `fruitfinder_dataset`: domain-randomised synthetic images in COCO 2017 layout (10
+  classes, colour + grayscale mix, clutter, lighting/colour jitter, motion blur, overlap
+  control so every visible fruit is labelled, `--preview` for label checks). ~30 img/s.
+- `training/merge_coco.py`: merges COCO datasets (synthetic, Open Images exports, own
+  labels) onto the 10 classes. Tested on generated data.
+- `training/exps/fruit_yolox_{s,tiny}.py` + `config/models/fruit_yolox_{s,tiny}.yaml`:
+  training recipe and matching runtime configs (class order checked by a unit test).
+  Not run: needs PyTorch and, in practice, a CUDA GPU.
+- Known gaps: synthetic pears are plain ellipses; no real images yet. Real, labelled
+  grayscale frames from the target cameras will matter most.
+
 ### Phase 5 — High-rate architecture
 - **Buffer pool + SPSC ring buffers:** preallocated frame buffers, no heap allocation in
   the per-frame path; capture never blocks on processing (oldest frames dropped and counted
@@ -605,4 +617,5 @@ replays identically on all three OSes.
 6. ~~Phase 5 high-rate architecture~~ (done on Windows).
 7. Phase 6: ~~raw recording~~ done; OptiTrack source written but untested — compile and
    run it against the installed Camera SDK and a camera; then multi-camera sync.
-8. Phase 4 custom detector (needs labelled data and ideally a GPU for training).
+8. Phase 4: ~~data tooling~~ done; next: gather real images (Open Images + own footage),
+   train on a GPU machine, export ONNX, measure per-class accuracy on real images.

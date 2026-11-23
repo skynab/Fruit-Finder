@@ -102,7 +102,8 @@ add_library(fruitfinder_detection
     src/detection/dnn_detector.cpp
     src/detection/eval.cpp
     src/detection/fruit.cpp
-    src/detection/oracle_detector.cpp)
+    src/detection/oracle_detector.cpp
+    src/detection/synthetic_dataset.cpp)
 target_link_libraries(fruitfinder_detection
     PUBLIC fruitfinder_core opencv_dnn
     PRIVATE fruitfinder_options)
@@ -152,6 +153,15 @@ target_link_libraries(fruitfinder PRIVATE
     fruitfinder_tracking
     fruitfinder_pipeline
     fruitfinder_viz
+    fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# Synthetic training-data generator
+# ---------------------------------------------------------------------------
+add_executable(fruitfinder_dataset
+    src/tools/make_dataset.cpp)
+target_link_libraries(fruitfinder_dataset PRIVATE
+    fruitfinder_detection
     fruitfinder_options)
 
 # ---------------------------------------------------------------------------

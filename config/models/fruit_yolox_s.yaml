@@ -1,0 +1,18 @@
+%YAML:1.0
+---
+# Custom YOLOX-S trained on Fruit-Finder's 10 fruit classes (see training/README.md).
+# The .onnx is produced by training; it is not in git and not downloadable.
+#   fruitfinder --detector=dnn:config/models/fruit_yolox_s.yaml
+# (Keep comments on their own lines: OpenCV's YAML reader keeps trailing comments.)
+
+# Model path, relative to this file
+model: ../../models/fruit_yolox_s.onnx
+arch: yolox
+input_width: 640
+input_height: 640
+# Order must match FruitClass / the training exp (category ids 1..10)
+class_names: [banana, apple, orange, lemon, grape, blueberry, strawberry, pineapple, watermelon, pear]
+score_threshold: 0.30
+nms_threshold: 0.45
+fruit_only: 1
+backend: cpu

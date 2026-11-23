@@ -5,6 +5,7 @@ add_executable(fruitfinder_tests
     test_app_config.cpp
     test_concurrency.cpp
     test_core.cpp
+    test_dataset.cpp
     test_detection.cpp
     test_dnn.cpp
     test_fps_counter.cpp

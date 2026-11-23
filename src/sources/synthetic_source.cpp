@@ -367,8 +367,14 @@ bool SyntheticSource::open() {
                  o.color + cv::Scalar(shade, shade, shade)});
         }
     }
-    background_.create(scene_.height, scene_.width, CV_8UC3);
-    background_.setTo(scene_.background);
+    if (!scene_.background_image.empty()) {
+        cv::Mat bg;
+        convertImage(scene_.background_image, PixelFormat::BGR8, bg);
+        cv::resize(bg, background_, {scene_.width, scene_.height}, 0, 0, cv::INTER_AREA);
+    } else {
+        background_.create(scene_.height, scene_.width, CV_8UC3);
+        background_.setTo(scene_.background);
+    }
     detail::addBackgroundTexture(background_, scene_.background_texture, scene_.seed);
 
     if (!gt_path_.empty()) {

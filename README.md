@@ -102,6 +102,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `classical` | colour + shape rules from the fruit catalog ([config/fruit_catalog.yaml](config/fruit_catalog.yaml), override with `--catalog=`). Colour frames only. Finds apple, orange, lemon, banana, grape, blueberry, watermelon on plain backgrounds; strawberries are reported as apples. |
 | `dnn:config/models/yolox_s_coco.yaml` | YOLOX-S (COCO): banana, apple, orange. Accurate, ~220 ms/frame on a 4-core CPU |
 | `dnn:config/models/yolox_nano_coco.yaml` | YOLOX-Nano (COCO): same classes, ~35 ms/frame, less accurate |
+| `dnn:config/models/fruit_yolox_s.yaml` | custom YOLOX for all 10 fruit, colour + grayscale — you train it (see [training/README.md](training/README.md)) |
 | `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
 | `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Tests the tracker independently of detector quality. |
 
@@ -121,6 +122,20 @@ truth when the run ends, e.g.:
 `--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
 
 All third-party components must be permissively licensed; see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+### Training data (`fruitfinder_dataset`)
+
+Generates domain-randomised synthetic training images for all 10 fruit classes in COCO
+2017 layout (what YOLOX trains on): random fruit, sizes, rotations, colours, lighting,
+cluttered backgrounds, blur and noise; by default half the images are grayscale.
+
+```powershell
+.\build\msvc-release\fruitfinder_dataset.exe --out=data/fruit_synth --count=20000 --preview=20
+```
+
+`--preview=N` saves the first N images with their boxes drawn, to check labels by eye.
+About 30 images/s on the dev PC. Training, merging with real photos and ONNX export are
+described in [training/README.md](training/README.md).
 
 ### Tracking (`--track`)
 
@@ -280,6 +295,8 @@ src/tracking/          Kalman filter, Hungarian assignment, template refinement,
 src/pipeline/          threaded capture / tracking / detector pipeline
 src/platform/          per-OS thread priority and naming
 bench/                 micro-benchmarks and the high-rate tracking simulation
+src/tools/             fruitfinder_dataset (synthetic training-data generator)
+training/              YOLOX training recipe, COCO merge script
 src/viz/               viewer window and overlays
 src/app/               the fruitfinder executable and its config
 config/                app config, fruit catalog, model configs, synthetic scenes

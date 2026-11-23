@@ -10,6 +10,9 @@ This is an engineering inventory, not legal advice.
 | [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) pretrained ONNX models | COCO detector (banana, apple, orange) | Apache-2.0 | yes, if a DNN detector is used |
 | [GoogleTest](https://github.com/google/googletest) | unit tests | BSD-3-Clause | no (tests only) |
 | [vcpkg](https://github.com/microsoft/vcpkg) | dependency builds | MIT | no (build tool) |
+| [PyTorch](https://pytorch.org) | training only (`training/`) | BSD-3-Clause | no |
+| [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) code | training only | Apache-2.0 | no (the exported ONNX weights ship) |
+| [FiftyOne](https://github.com/voxel51/fiftyone) (optional) | downloading Open Images | Apache-2.0 | no |
 
 OpenCV pulls in further libraries (libjpeg-turbo, libpng, zlib, protobuf, …). vcpkg
 collects each one's license text in `build/<preset>/vcpkg_installed/<triplet>/share/<port>/copyright`;
@@ -22,7 +25,12 @@ lists its dependencies' licenses in `/usr/share/doc/<package>/copyright`.
   COCO annotations are CC BY 4.0; the images come from Flickr under various licenses.
   Weights trained on COCO are widely used commercially, but this has not been settled
   case by case.
-- **OptiTrack Camera SDK** (planned): proprietary; check its redistribution terms.
+- **OptiTrack Camera SDK**: proprietary; check its redistribution terms before shipping a
+  build with `FRUIT_WITH_OPTITRACK=ON`.
+- **Open Images** (if used for training): annotations CC BY 4.0, images listed as
+  CC BY 2.0 — attribution requirements; review before shipping weights trained on it.
+- **Synthetic data** from `fruitfinder_dataset` is generated in-house (no third-party
+  content).
 
 ## Explicitly excluded
 
