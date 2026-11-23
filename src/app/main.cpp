@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <deque>
+#include <fstream>
 #include <memory>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -21,6 +24,9 @@
 #include "fruitfinder/core/pacer.hpp"
 #include "fruitfinder/detection/detector_factory.hpp"
 #include "fruitfinder/detection/eval.hpp"
+#include "fruitfinder/detection/oracle_detector.hpp"
+#include "fruitfinder/tracking/track_eval.hpp"
+#include "fruitfinder/tracking/tracker.hpp"
 #include "fruitfinder/io/recording.hpp"
 #include "fruitfinder/sources/source_factory.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
@@ -44,9 +50,14 @@ constexpr const char* kKeys =
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
-    "{detector d     |  | none, classical, dnn:MODEL.yaml or MODEL.onnx (default none)}"
+    "{detector d     |  | none, classical, dnn:MODEL.yaml, MODEL.onnx, or oracle (synthetic only)}"
     "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
-    "{eval           |  | synthetic sources: score detections against ground truth}"
+    "{eval           |  | synthetic sources: score detections and tracks against ground truth}"
+    "{oracle_noise   |  | --detector=oracle: box centre jitter in px}"
+    "{oracle_miss    |  | --detector=oracle: probability of missing an object (0..1)}"
+    "{oracle_fp      |  | --detector=oracle: false positives per frame}"
+    "{track t        |  | track detections over time (needs a detector)}"
+    "{tracks_csv     |  | write confirmed tracks per frame to this CSV}"
     "{mono           |  | convert frames to 8-bit grayscale, like OptiTrack cameras}"
     "{record         |  | record every frame into this folder}"
     "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
@@ -67,6 +78,11 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("detector")) c.detector = a.get<std::string>("detector");
     if (a.has("catalog")) c.catalog = a.get<std::string>("catalog");
     if (a.has("eval")) c.eval = true;
+    if (a.has("oracle_noise")) c.oracle_noise = a.get<double>("oracle_noise");
+    if (a.has("oracle_miss")) c.oracle_miss = a.get<double>("oracle_miss");
+    if (a.has("oracle_fp")) c.oracle_fp = a.get<double>("oracle_fp");
+    if (a.has("track")) c.track = true;
+    if (a.has("tracks_csv")) c.tracks_csv = a.get<std::string>("tracks_csv");
     if (a.has("mono")) c.mono = true;
     if (a.has("record")) c.record = a.get<std::string>("record");
     if (a.has("record_dir")) c.record_dir = a.get<std::string>("record_dir");
@@ -146,7 +162,21 @@ int main(int argc, char** argv) {
         catalog = std::move(*loaded);
     }
     bool detector_ok = true;
-    DetectorPtr detector = makeDetector(cfg.detector, catalog, detector_ok);
+    DetectorPtr detector;
+    if (cfg.detector == "oracle") {
+        if (!synthetic) {
+            logError("--detector=oracle needs a synthetic source");
+            return 2;
+        }
+        OracleDetector::Options o;
+        o.position_noise_px = static_cast<float>(cfg.oracle_noise);
+        o.size_noise_frac = static_cast<float>(cfg.oracle_noise) / 100.f;
+        o.miss_rate = static_cast<float>(cfg.oracle_miss);
+        o.false_positives = static_cast<float>(cfg.oracle_fp);
+        detector = std::make_unique<OracleDetector>(*synthetic, o);
+    } else {
+        detector = makeDetector(cfg.detector, catalog, detector_ok);
+    }
     if (!detector_ok) {
         return 2;
     }
@@ -161,6 +191,25 @@ int main(int argc, char** argv) {
     std::vector<Detection> detections;
     double detect_ms = 0.0;        // smoothed detector time
     bool format_warned = false;
+
+    // ---------------------------------------------------------------- tracking
+    if (cfg.track && !detector) {
+        logError("--track needs a detector (e.g. --detector=classical)");
+        return 2;
+    }
+    Tracker tracker;
+    TrackingEvaluator track_eval;
+    double track_ms = 0.0;
+    std::unordered_map<uint32_t, std::deque<cv::Point2f>> trails;
+    std::ofstream tracks_out;
+    if (!cfg.tracks_csv.empty()) {
+        tracks_out.open(cfg.tracks_csv, std::ios::out | std::ios::trunc);
+        if (!tracks_out) {
+            logError("Could not write " + cfg.tracks_csv);
+            return 1;
+        }
+        tracks_out << "frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n";
+    }
 
     // ---------------------------------------------------------------- recording
     Recorder recorder;
@@ -279,6 +328,59 @@ int main(int argc, char** argv) {
                                                                  frame.image.size()));
                 }
             }
+            if (cfg.track) {
+                const int64_t t0 = nowNs();
+                tracker.update(detections, frame.t_ns);
+                const double ms = nsToSeconds(nowNs() - t0) * 1e3;
+                track_ms = track_ms == 0.0 ? ms : 0.9 * track_ms + 0.1 * ms;
+
+                // Trails for established tracks; forget tracks that are gone.
+                std::unordered_map<uint32_t, std::deque<cv::Point2f>> next;
+                for (const Track& t : tracker.tracks()) {
+                    if (t.state == TrackState::Tentative) {
+                        continue;
+                    }
+                    auto& trail = next[t.id];
+                    trail = std::move(trails[t.id]);
+                    trail.push_back(t.center());
+                    while (trail.size() > 60) {
+                        trail.pop_front();
+                    }
+                }
+                trails = std::move(next);
+
+                const auto active = tracker.activeTracks();
+                if (tracks_out.is_open()) {
+                    for (const Track* t : active) {
+                        tracks_out << cv::format(
+                            "%llu,%lld,%u,%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f\n",
+                            static_cast<unsigned long long>(frame.id),
+                            static_cast<long long>(frame.t_ns), t->id, toString(t->cls),
+                            toString(t->state), t->box.x, t->box.y, t->box.width, t->box.height,
+                            t->velocity.x, t->velocity.y, t->confidence);
+                    }
+                }
+                if (cfg.eval) {
+                    const auto& gt = synthetic->groundTruth();
+                    const auto boxes = truthFromSynthetic(gt, frame.image.size());
+                    // truthFromSynthetic skips non-fruit labels; walk both lists in step.
+                    std::vector<TruthObject> truth;
+                    size_t k = 0;
+                    for (const auto& g : gt) {
+                        const auto cls = parseFruitClass(g.label);
+                        if (!cls || *cls == FruitClass::Unknown) {
+                            continue;
+                        }
+                        truth.push_back({g.object_id, boxes[k].box, boxes[k].ignore});
+                        ++k;
+                    }
+                    std::vector<TrackOutput> outputs;
+                    for (const Track* t : active) {
+                        outputs.push_back({t->id, t->box});
+                    }
+                    track_eval.add(truth, outputs);
+                }
+            }
         }
 
         if (!viewer) {
@@ -290,6 +392,10 @@ int main(int argc, char** argv) {
                                nsToSeconds(frame.t_ns), shown_fps.fps(), source_fps.fps());
                 if (detector) {
                     msg += cv::format("  detect %.1f ms, %zu fruit", detect_ms, detections.size());
+                }
+                if (cfg.track) {
+                    msg += cv::format("  track %.2f ms, %zu tracks", track_ms,
+                                      tracker.activeTracks().size());
                 }
                 logInfo(msg);
                 last_print_ns = now;
@@ -303,7 +409,9 @@ int main(int argc, char** argv) {
             if (synthetic && show_truth) {
                 drawGroundTruth(view, synthetic->groundTruth());
             }
-            if (detector) {
+            if (cfg.track) {
+                drawTracks(view, tracker.tracks(), trails);
+            } else if (detector) {
                 drawDetections(view, detections);
             }
             if (overlay) {
@@ -321,6 +429,11 @@ int main(int argc, char** argv) {
                 if (detector) {
                     lines.push_back(cv::format("%s: %.1f ms, %zu fruit", detector->name().c_str(),
                                                detect_ms, detections.size()));
+                }
+                if (cfg.track) {
+                    lines.push_back(cv::format("tracker: %.2f ms, %zu active, %zu total",
+                                               track_ms, tracker.activeTracks().size(),
+                                               tracker.tracks().size()));
                 }
                 std::string state = paused ? "PAUSED" : "playing";
                 if (!live) {
@@ -410,6 +523,9 @@ int main(int argc, char** argv) {
     }
     if (cfg.eval) {
         logInfo(evaluator.report());
+        if (cfg.track) {
+            logInfo(track_eval.report());
+        }
     }
     return 0;
 }

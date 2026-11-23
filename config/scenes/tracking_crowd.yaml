@@ -1,0 +1,37 @@
+%YAML:1.0
+---
+# Tracking test: many small fruit at once (20 objects), frequent near-misses.
+# 60 fps, colour. Stresses association cost and runtime with many tracks.
+#   fruitfinder --source=synthetic:config/scenes/tracking_crowd.yaml --detector=classical --track --eval --speed=0
+
+width: 1280
+height: 720
+fps: 60
+duration_s: 15
+background: [75, 78, 80]
+background_texture: 0.3
+noise_sigma: 2.0
+shadows: 0
+seed: 41
+
+objects:
+  - { label: blueberry, size: [20, 20], color: [120, 50, 40], position: [100, 100], velocity: [130, 70] }
+  - { label: blueberry, size: [20, 20], color: [125, 55, 45], position: [300, 600], velocity: [-90, -120] }
+  - { label: blueberry, size: [20, 20], color: [118, 48, 38], position: [700, 150], velocity: [160, 40] }
+  - { label: blueberry, size: [20, 20], color: [122, 52, 42], position: [1100, 500], velocity: [-140, 90] }
+  - { label: blueberry, size: [20, 20], color: [120, 50, 40], position: [900, 300], velocity: [60, -150] }
+  - { label: blueberry, size: [20, 20], color: [126, 56, 46], position: [200, 400], velocity: [170, -30] }
+  - { label: apple, size: [56, 52], color: [40, 40, 190], position: [400, 200], velocity: [-110, 80] }
+  - { label: apple, size: [56, 52], color: [45, 38, 195], position: [800, 550], velocity: [100, -90] }
+  - { label: apple, size: [56, 52], color: [38, 42, 185], position: [1150, 150], velocity: [-70, 110] }
+  - { label: orange, size: [56, 56], color: [20, 140, 250], position: [600, 400], velocity: [120, 100] }
+  - { label: orange, size: [56, 56], color: [25, 135, 245], position: [150, 250], velocity: [90, -110] }
+  - { label: orange, size: [56, 56], color: [22, 142, 248], position: [1000, 650], velocity: [-130, -60] }
+  - { label: lemon, size: [58, 44], color: [60, 230, 245], position: [500, 600], velocity: [80, -140] }
+  - { label: lemon, size: [58, 44], color: [62, 228, 240], position: [1200, 350], velocity: [-150, 50] }
+  - { label: grape, shape: cluster, size: [70, 88], color: [110, 40, 100], cluster_count: 14, position: [350, 350], velocity: [60, 60] }
+  - { label: grape, shape: cluster, size: [70, 88], color: [115, 45, 105], cluster_count: 14, position: [950, 200], velocity: [-60, 80] }
+  - { label: banana, shape: banana, size: [140, 32], color: [40, 220, 240], spin_deg_s: 35, position: [640, 100], velocity: [-90, 50] }
+  - { label: banana, shape: banana, size: [140, 32], color: [42, 215, 238], spin_deg_s: -30, position: [250, 650], velocity: [110, -40] }
+  - { label: strawberry, size: [36, 44], color: [40, 30, 210], position: [750, 300], velocity: [-100, -100] }
+  - { label: strawberry, size: [36, 44], color: [42, 32, 205], position: [450, 500], velocity: [140, 30] }

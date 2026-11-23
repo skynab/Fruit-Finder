@@ -342,6 +342,28 @@ fruit in front of the webcam (none was in view during testing). Findings:
 scenes at 30 fps *and* 500 fps track with zero ID switches when objects don't overlap; real
 webcam tracking of a few fruit is stable.
 
+**Status: implemented on Windows; real-webcam check pending.** Kalman filter, Hungarian
+assignment, ByteTrack-style tracker, oracle detector, CLEAR-MOT/IDF1 metrics, `--track`,
+trails, track CSV and `--eval` are in; 96 unit tests. Not done: MOT-format export (the
+track CSV has the same information), real-fruit webcam check. Findings:
+- With exact detections (oracle, 1 px noise) the tracker has zero ID switches on
+  separated fruit at 30/120/500 fps; on 500 fps thrown fruit MOTA 0.994, IDF1 0.997,
+  centre RMSE 1.2 px. Tracker cost ≈ 0.06 ms/frame with 20 tracks, so the detector,
+  not the tracker, limits the frame rate.
+- At high frame rates a constant-velocity Kalman filter becomes very smooth and lags
+  badly after bounces/catches (lost a 14 px blueberry). Fixed with manoeuvre detection
+  (covariance inflation when the normalised innovation is large), higher acceleration
+  noise, and a minimum gate of one object size.
+- Classical detector + tracker, 300 frames each: crossing IDF1 0.87, crowd (20 fruit)
+  0.91, thrown 240 fps 0.95, occlusion 0.64 (12 ID switches). The occlusion gap comes
+  from fruit re-emerging half-hidden (truncated boxes); with exact boxes it is ≥ 0.85.
+  Candidate fixes: appearance cue in the cost, longer re-identification window,
+  occlusion-aware box handling.
+- Synthetic data: shaded/textured rendering made the COCO YOLOX-S find synthetic
+  bananas (recall 0.89) and oranges (0.67), so synthetic scenes now exercise the DNN
+  path too. `tools/make_synthetic_data.cmake` renders all scenes to recordings + ground
+  truth.
+
 ### Phase 4 — Custom detector for all target fruit
 - **Classes:** banana, apple, orange, lemon, grape (cluster), blueberry (single + cluster),
   strawberry, pineapple, watermelon (whole and sliced?), pear — final list to be confirmed.
@@ -529,4 +551,6 @@ replays identically on all three OSes.
    on Windows).
 4. ~~Phase 2 COCO detector for a quick banana/apple/orange demo~~ (done on Windows;
    check with real fruit in front of the webcam).
-5. Phase 3 tracking v1.
+5. ~~Phase 3 tracking v1~~ (done on Windows; check with real fruit on the webcam).
+6. Phase 4 custom detector (permissive model, grayscale variant), or Phase 5 high-rate
+   architecture first if the synthetic pipeline is enough for now.

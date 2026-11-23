@@ -20,6 +20,12 @@ enum class SynthShape {
     Cluster,  ///< bunch of small berries, e.g. grapes (size = extent of the bunch)
 };
 
+/// Surface pattern for shaded rendering. Auto picks one from the label (watermelon ->
+/// stripes, orange/lemon -> peel, strawberry -> seeds, pineapple -> diamond, else smooth).
+enum class SynthTexture { Auto, Smooth, Peel, Stripes, Seeds, Diamond };
+
+[[nodiscard]] SynthTexture textureForLabel(const std::string& label);
+
 /// How a synthetic object moves. All motions are analytic functions of time, so the
 /// ground truth at any time is exact and identical at every simulated frame rate.
 enum class SynthMotion {
@@ -36,6 +42,7 @@ struct SynthObject {
     float angle_deg = 0.f;                  ///< initial rotation
     float spin_deg_s = 0.f;                 ///< rotation speed
     int cluster_count = 12;                 ///< berries per Cluster
+    SynthTexture texture = SynthTexture::Auto;
 
     SynthMotion motion = SynthMotion::Linear;
     cv::Point2f position{100.f, 100.f};     ///< start position (or circle centre), px
@@ -53,6 +60,9 @@ struct SynthScene {
     int64_t frames = 0;                     ///< 0 = unlimited
     PixelFormat format = PixelFormat::BGR8;
     cv::Scalar background{60, 60, 60};      ///< BGR
+    double background_texture = 0.0;        ///< 0..1: static blotches/grain on the background
+    bool shaded = true;                     ///< 3-D shading + surface texture (false = flat)
+    bool shadows = true;                    ///< soft drop shadows (shaded mode only)
     double noise_sigma = 0.0;               ///< Gaussian pixel noise (grey levels)
     double exposure_s = 0.0;                ///< > 0 enables motion blur over this exposure
     int blur_samples = 5;                   ///< sub-frames averaged for motion blur
@@ -126,9 +136,12 @@ private:
         cv::Scalar color;
     };
 
-    void drawObject(cv::Mat& img, size_t i, double t_s) const;
+    void drawObjectFlat(cv::Mat& img, size_t i, double t_s) const;
+    void drawObjectShaded(cv::Mat& img, size_t i, double t_s) const;
+    void drawShadow(cv::Mat& img, size_t i, double t_s) const;
 
     SynthScene scene_;
+    cv::Mat background_;                        // precomputed, BGR
     std::filesystem::path gt_path_;
     std::ofstream gt_file_;
     std::vector<std::vector<Berry>> clusters_;  // per object (empty unless Cluster)

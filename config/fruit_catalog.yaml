@@ -17,19 +17,19 @@
 fruits:
   - class: apple
     size_mm: [80, 80]
-    classical: { hue: [170, 10], s_min: 90, v_min: 50, aspect_min: 1.0, aspect_max: 1.4,
+    classical: { hue: [170, 10], s_min: 90, v_min: 35, aspect_min: 1.0, aspect_max: 1.4,
                  circularity_min: 0.70, solidity_min: 0.88 }
   - class: orange
     size_mm: [75, 75]
-    classical: { hue: [8, 21], s_min: 120, v_min: 80, aspect_min: 1.0, aspect_max: 1.3,
+    classical: { hue: [8, 21], s_min: 120, v_min: 70, aspect_min: 1.0, aspect_max: 1.3,
                  circularity_min: 0.75, solidity_min: 0.90 }
   - class: lemon
     size_mm: [70, 55]
-    classical: { hue: [21, 36], s_min: 90, v_min: 80, aspect_min: 1.15, aspect_max: 1.9,
+    classical: { hue: [21, 36], s_min: 90, v_min: 35, aspect_min: 1.15, aspect_max: 1.6,
                  circularity_min: 0.65, solidity_min: 0.90 }
   - class: banana
     size_mm: [190, 38]
-    classical: { hue: [18, 36], s_min: 90, v_min: 80, aspect_min: 1.9, aspect_max: 100,
+    classical: { hue: [18, 36], s_min: 90, v_min: 35, aspect_min: 1.9, aspect_max: 100,
                  circularity_max: 0.65, solidity_min: 0.40, solidity_max: 0.95 }
   - class: grape
     size_mm: [18, 18]

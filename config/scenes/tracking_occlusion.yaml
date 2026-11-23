@@ -1,0 +1,45 @@
+%YAML:1.0
+---
+# Tracking test: fruit passing BEHIND a large watermelon (drawn last = in front) and
+# disappearing for a while. Tests coasting on prediction and re-acquiring the same ID.
+#   fruitfinder --source=synthetic:config/scenes/tracking_occlusion.yaml --detector=classical --track --eval
+
+width: 960
+height: 540
+fps: 30
+duration_s: 20
+background: [70, 80, 75]
+background_texture: 0.3
+noise_sigma: 2.0
+seed: 21
+
+objects:
+  - label: apple
+    size: [60, 58]
+    color: [40, 40, 190]
+    position: [80, 270]
+    velocity: [160, 0]
+  - label: orange
+    size: [60, 60]
+    color: [20, 140, 250]
+    position: [480, 60]
+    velocity: [0, 120]
+  - label: blueberry
+    size: [18, 18]
+    color: [120, 50, 40]
+    position: [100, 330]
+    velocity: [220, 40]
+  - label: grape
+    shape: cluster
+    size: [80, 100]
+    color: [110, 40, 100]
+    cluster_count: 16
+    position: [860, 240]
+    velocity: [-90, 15]
+
+  # The occluder: a big, slowly drifting watermelon in the middle (listed last = on top)
+  - label: watermelon
+    size: [260, 200]
+    color: [50, 120, 40]
+    position: [480, 270]
+    velocity: [6, 4]

@@ -26,7 +26,14 @@ struct AppConfig {
     // Detection
     std::string detector = "none"; ///< none | classical | dnn:MODEL.yaml | MODEL.onnx
     std::string catalog;           ///< fruit catalog YAML (empty = built-in)
-    bool eval = false;             ///< synthetic: score detections against ground truth
+    bool eval = false;             ///< synthetic: score detections/tracks against ground truth
+    double oracle_noise = 0.0;     ///< --detector=oracle: box centre jitter, px
+    double oracle_miss = 0.0;      ///< --detector=oracle: probability of missing an object
+    double oracle_fp = 0.0;        ///< --detector=oracle: false positives per frame
+
+    // Tracking
+    bool track = false;            ///< run the multi-object tracker on the detections
+    std::string tracks_csv;        ///< write confirmed tracks per frame to this CSV
 
     // Processing / output
     bool mono = false;             ///< convert every frame to Mono8 (simulates OptiTrack)

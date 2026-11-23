@@ -17,3 +17,6 @@ models/*.engine
 recordings/
 snapshot_*.png
 *.log
+
+# Generated synthetic datasets (tools/make_synthetic_data.cmake)
+data/

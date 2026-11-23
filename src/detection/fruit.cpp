@@ -107,10 +107,10 @@ FruitCatalog defaultFruitCatalog() {
 
     FruitCatalog cat;
     //                    class                  size mm      hue        S    V   aspect      circ        solidity
-    cat.fruits.push_back({FruitClass::Apple, {80, 80}, rule({{170, 10}}, 90, 50, 1.0f, 1.4f, 0.70f, 1.5f, 0.88f, 1.0f)});
-    cat.fruits.push_back({FruitClass::Orange, {75, 75}, rule({{8, 21}}, 120, 80, 1.0f, 1.3f, 0.75f, 1.5f, 0.90f, 1.0f)});
-    cat.fruits.push_back({FruitClass::Lemon, {70, 55}, rule({{21, 36}}, 90, 80, 1.15f, 1.9f, 0.65f, 1.5f, 0.90f, 1.0f)});
-    cat.fruits.push_back({FruitClass::Banana, {190, 38}, rule({{18, 36}}, 90, 80, 1.9f, 100.f, 0.0f, 0.65f, 0.40f, 0.95f)});
+    cat.fruits.push_back({FruitClass::Apple, {80, 80}, rule({{170, 10}}, 90, 35, 1.0f, 1.4f, 0.70f, 1.5f, 0.88f, 1.0f)});
+    cat.fruits.push_back({FruitClass::Orange, {75, 75}, rule({{8, 21}}, 120, 70, 1.0f, 1.3f, 0.75f, 1.5f, 0.90f, 1.0f)});
+    cat.fruits.push_back({FruitClass::Lemon, {70, 55}, rule({{21, 36}}, 90, 35, 1.15f, 1.6f, 0.65f, 1.5f, 0.90f, 1.0f)});
+    cat.fruits.push_back({FruitClass::Banana, {190, 38}, rule({{18, 36}}, 90, 35, 1.9f, 100.f, 0.0f, 0.65f, 0.40f, 0.95f)});
     cat.fruits.push_back({FruitClass::Grape, {18, 18}, rule({{125, 165}}, 60, 40, 1.0f, 3.0f, 0.0f, 1.5f, 0.50f, 1.0f)});
     cat.fruits.push_back({FruitClass::Blueberry, {12, 12}, rule({{100, 125}}, 60, 30, 1.0f, 1.5f, 0.65f, 1.5f, 0.85f, 1.0f)});
     cat.fruits.push_back({FruitClass::Watermelon, {300, 230}, rule({{35, 85}}, 60, 40, 1.0f, 1.8f, 0.50f, 1.5f, 0.80f, 1.0f)});

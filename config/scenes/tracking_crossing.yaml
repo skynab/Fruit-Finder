@@ -1,0 +1,53 @@
+%YAML:1.0
+---
+# Tracking test: fruit of the SAME class crossing paths (the classic cause of ID
+# switches), plus different classes crossing. 30 fps, colour.
+#   fruitfinder --source=synthetic:config/scenes/tracking_crossing.yaml --detector=classical --track --eval
+
+width: 960
+height: 540
+fps: 30
+duration_s: 20
+background: [80, 85, 90]
+background_texture: 0.4
+noise_sigma: 2.0
+seed: 11
+
+objects:
+  # Two apples on the same row, moving towards each other (head-on crossing)
+  - label: apple
+    size: [64, 60]
+    color: [40, 40, 190]
+    position: [120, 200]
+    velocity: [140, 0]
+  - label: apple
+    size: [64, 60]
+    color: [45, 35, 200]
+    position: [840, 200]
+    velocity: [-140, 0]
+
+  # Two oranges crossing diagonally (X pattern)
+  - label: orange
+    size: [62, 62]
+    color: [20, 140, 250]
+    position: [150, 420]
+    velocity: [120, -60]
+  - label: orange
+    size: [62, 62]
+    color: [25, 135, 245]
+    position: [810, 420]
+    velocity: [-120, -60]
+
+  # A banana and a lemon crossing (different classes)
+  - label: banana
+    shape: banana
+    size: [160, 36]
+    color: [40, 220, 240]
+    spin_deg_s: 25
+    position: [480, 80]
+    velocity: [30, 110]
+  - label: lemon
+    size: [68, 50]
+    color: [60, 230, 245]
+    position: [700, 470]
+    velocity: [-90, -100]

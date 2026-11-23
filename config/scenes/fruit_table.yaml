@@ -1,0 +1,54 @@
+%YAML:1.0
+---
+# Realistic-looking fruit on a textured table, mostly slow motion. Good for checking the
+# pretrained (COCO) detector, which knows banana, apple and orange.
+#   fruitfinder --source=synthetic:config/scenes/fruit_table.yaml --detector=dnn:config/models/yolox_s_coco.yaml --eval
+
+width: 1280
+height: 720
+fps: 30
+duration_s: 30
+background: [95, 125, 150]
+background_texture: 0.8
+noise_sigma: 2.0
+seed: 51
+
+objects:
+  - label: banana
+    shape: banana
+    size: [260, 60]
+    color: [40, 215, 235]
+    angle_deg: -20
+    spin_deg_s: 8
+    position: [320, 230]
+    velocity: [25, 12]
+  - label: banana
+    shape: banana
+    size: [240, 56]
+    color: [50, 210, 225]
+    angle_deg: 160
+    spin_deg_s: -6
+    position: [880, 520]
+    velocity: [-18, -10]
+  - label: apple
+    size: [120, 112]
+    color: [40, 40, 185]
+    position: [700, 220]
+    velocity: [-20, 15]
+  - label: apple
+    size: [115, 110]
+    color: [40, 110, 150]
+    position: [250, 520]
+    velocity: [22, -8]
+  - label: orange
+    size: [118, 118]
+    color: [20, 135, 245]
+    motion: circle
+    position: [1000, 250]
+    radius: 60
+    angular_speed: 0.4
+  - label: orange
+    size: [110, 110]
+    color: [25, 145, 250]
+    position: [560, 520]
+    velocity: [15, -20]

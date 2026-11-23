@@ -1,0 +1,58 @@
+%YAML:1.0
+---
+# Tracking test: juggled/thrown fruit at 240 fps in colour (fast, curved motion, spin,
+# motion blur). The colour counterpart of highspeed_mono.yaml.
+#   fruitfinder --source=synthetic:config/scenes/tracking_thrown_240.yaml --detector=classical --track --eval --speed=0
+
+width: 1280
+height: 720
+fps: 240
+duration_s: 8
+background: [60, 62, 66]
+background_texture: 0.3
+noise_sigma: 2.5
+exposure_s: 0.002
+blur_samples: 3
+seed: 31
+
+objects:
+  - label: apple
+    size: [70, 66]
+    color: [40, 40, 190]
+    spin_deg_s: 180
+    motion: ballistic
+    position: [200, 650]
+    velocity: [260, -1050]
+    gravity: 1300
+  - label: orange
+    size: [68, 68]
+    color: [20, 140, 250]
+    spin_deg_s: -150
+    motion: ballistic
+    position: [640, 650]
+    velocity: [-180, -1150]
+    gravity: 1300
+  - label: lemon
+    size: [66, 50]
+    color: [60, 230, 245]
+    spin_deg_s: 300
+    motion: ballistic
+    position: [1080, 650]
+    velocity: [-300, -980]
+    gravity: 1300
+  - label: banana
+    shape: banana
+    size: [170, 38]
+    color: [40, 220, 240]
+    spin_deg_s: 420
+    motion: ballistic
+    position: [450, 600]
+    velocity: [150, -1250]
+    gravity: 1300
+  - label: blueberry
+    size: [16, 16]
+    color: [120, 50, 40]
+    motion: ballistic
+    position: [900, 650]
+    velocity: [-420, -900]
+    gravity: 1300

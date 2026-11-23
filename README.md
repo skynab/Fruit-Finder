@@ -6,7 +6,7 @@ first and designed to scale to high-frame-rate tracking with OptiTrack's Camera 
 
 See [PLAN.md](PLAN.md) for the architecture and phased roadmap.
 
-**Status:** Phase 2 — frame sources, viewer, recording, and first fruit detectors (classical colour/shape and YOLOX).
+**Status:** Phase 3 — frame sources, viewer, recording, fruit detectors (classical colour/shape and YOLOX), and multi-object tracking.
 
 ## Platforms
 
@@ -102,6 +102,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `dnn:config/models/yolox_s_coco.yaml` | YOLOX-S (COCO): banana, apple, orange. Accurate, ~220 ms/frame on a 4-core CPU |
 | `dnn:config/models/yolox_nano_coco.yaml` | YOLOX-Nano (COCO): same classes, ~35 ms/frame, less accurate |
 | `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
+| `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Tests the tracker independently of detector quality. |
 
 The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
 
@@ -119,6 +120,21 @@ truth when the run ends, e.g.:
 `--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
 
 All third-party components must be permissively licensed; see [THIRD_PARTY.md](THIRD_PARTY.md).
+
+### Tracking (`--track`)
+
+`--track` follows detections over time: a Kalman filter per fruit (constant velocity,
+with manoeuvre detection for bounces and catches), Hungarian assignment with IoU and
+distance gating, ByteTrack-style use of low-confidence detections, and class voting.
+All timing settings are in seconds, so the tracker behaves the same at 30 and 500 fps.
+The viewer shows track ids, trails and velocity arrows; `--tracks_csv=FILE` writes
+`frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence` per frame. With `--eval`
+on a synthetic source it also prints MOTA, IDF1, ID switches and centre error.
+
+```powershell
+.\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/tracking_crossing.yaml --detector=classical --track
+.\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=oracle --oracle_noise=1 --track --eval --headless --speed=0 --frames=1000
+```
 
 ### Other options
 
@@ -154,9 +170,28 @@ All third-party components must be permissively licensed; see [THIRD_PARTY.md](T
 Scenes are YAML files describing fruit shapes (ellipse, banana, cluster), colours and
 motions (linear with wall bounces, circle, ballistic with gravity). Motion is analytic, so
 ground truth is exact and identical at any simulated frame rate. Examples:
-[fruit_mix.yaml](config/scenes/fruit_mix.yaml) (colour, 30 fps) and
-[highspeed_mono.yaml](config/scenes/highspeed_mono.yaml) (1280×1024 grayscale, 500 fps,
-motion blur, thrown fruit).
+Fruit are rendered with 3-D shading, fruit-specific surface texture (peel, stripes,
+seeds, pineapple diamonds, banana ridges and tips), stems, soft shadows and an optional
+textured background (`shaded: 0` gives the old flat look).
+
+| Scene | What it tests |
+|---|---|
+| [fruit_mix](config/scenes/fruit_mix.yaml) | nine fruit types, 30 fps, colour |
+| [fruit_table](config/scenes/fruit_table.yaml) | large realistic fruit on a textured table (for the COCO detector) |
+| [tracking_crossing](config/scenes/tracking_crossing.yaml) | same-class fruit crossing paths |
+| [tracking_occlusion](config/scenes/tracking_occlusion.yaml) | fruit passing behind a watermelon |
+| [tracking_crowd](config/scenes/tracking_crowd.yaml) | 20 fruit at 60 fps |
+| [tracking_thrown_240](config/scenes/tracking_thrown_240.yaml) | juggled fruit at 240 fps with motion blur |
+| [highspeed_mono](config/scenes/highspeed_mono.yaml) | thrown fruit, 1280×1024 grayscale at 500 fps (OptiTrack-like) |
+
+To render every scene into a replayable recording plus `ground_truth.csv` under
+`data/synthetic/` (git-ignored; ~2 GB for the default 300 frames per scene):
+
+```powershell
+cmake -P tools/make_synthetic_data.cmake
+```
+
+Options: `-DFRAMES=N` (0 = full length), `-DSCENES="a;b"`, `-DAPP=path`, `-DOUT=folder`.
 
 ### Recording format
 
@@ -177,11 +212,13 @@ include/fruitfinder/   public headers (core, sources, io, viz)
 src/core/              frame type, clock, FPS counter, pacer, logging
 src/sources/           webcam, video, image folder, replay, synthetic sources
 src/io/                recorder
-src/detection/         fruit classes, classical + DNN detectors, evaluation
+src/detection/         fruit classes, classical + DNN + oracle detectors, evaluation
+src/tracking/          Kalman filter, Hungarian assignment, tracker, tracking metrics
 src/viz/               viewer window and overlays
 src/app/               the fruitfinder executable and its config
 config/                app config, fruit catalog, model configs, synthetic scenes
 models/                downloaded ONNX models (not in git)
-tools/                 helper scripts (model download)
+tools/                 helper scripts (model download, synthetic data generation)
+data/                  generated synthetic datasets (not in git)
 tests/                 GoogleTest unit tests
 ```

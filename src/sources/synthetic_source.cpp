@@ -7,6 +7,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "fruitfinder/core/log.hpp"
+#include "synthetic_shading.hpp"
 
 namespace fs = std::filesystem;
 
@@ -122,6 +123,14 @@ cv::Point2f objectPosition(const SynthObject& o, double t, cv::Size frame) {
 }
 
 // ---------------------------------------------------------------------------- scenes
+
+SynthTexture textureForLabel(const std::string& label) {
+    if (label == "watermelon") return SynthTexture::Stripes;
+    if (label == "orange" || label == "lemon") return SynthTexture::Peel;
+    if (label == "strawberry") return SynthTexture::Seeds;
+    if (label == "pineapple") return SynthTexture::Diamond;
+    return SynthTexture::Smooth;
+}
 
 SynthScene defaultScene() {
     SynthScene s;
@@ -253,6 +262,9 @@ std::optional<SynthScene> loadScene(const fs::path& path) {
         return std::nullopt;
     }
     s.background = readColor(root, "background", s.background);
+    s.background_texture = readDouble(root, "background_texture", s.background_texture);
+    s.shaded = readDouble(root, "shaded", s.shaded ? 1 : 0) != 0;
+    s.shadows = readDouble(root, "shadows", s.shadows ? 1 : 0) != 0;
     s.noise_sigma = readDouble(root, "noise_sigma", s.noise_sigma);
     s.exposure_s = readDouble(root, "exposure_s", s.exposure_s);
     s.blur_samples = static_cast<int>(readDouble(root, "blur_samples", s.blur_samples));
@@ -286,6 +298,18 @@ std::optional<SynthScene> loadScene(const fs::path& path) {
             o.angle_deg = static_cast<float>(readDouble(n, "angle_deg", o.angle_deg));
             o.spin_deg_s = static_cast<float>(readDouble(n, "spin_deg_s", o.spin_deg_s));
             o.cluster_count = static_cast<int>(readDouble(n, "cluster_count", o.cluster_count));
+            const std::string tex = readString(n, "texture", "auto");
+            if (tex == "auto") o.texture = SynthTexture::Auto;
+            else if (tex == "smooth") o.texture = SynthTexture::Smooth;
+            else if (tex == "peel") o.texture = SynthTexture::Peel;
+            else if (tex == "stripes") o.texture = SynthTexture::Stripes;
+            else if (tex == "seeds") o.texture = SynthTexture::Seeds;
+            else if (tex == "diamond") o.texture = SynthTexture::Diamond;
+            else {
+                logError("Unknown texture '" + tex +
+                         "' (use auto, smooth, peel, stripes, seeds, diamond)");
+                return std::nullopt;
+            }
 
             const std::string motion = readString(n, "motion", "linear");
             if (motion == "linear") {
@@ -343,6 +367,10 @@ bool SyntheticSource::open() {
                  o.color + cv::Scalar(shade, shade, shade)});
         }
     }
+    background_.create(scene_.height, scene_.width, CV_8UC3);
+    background_.setTo(scene_.background);
+    detail::addBackgroundTexture(background_, scene_.background_texture, scene_.seed);
+
     if (!gt_path_.empty()) {
         gt_file_.open(gt_path_, std::ios::out | std::ios::trunc);
         if (!gt_file_) {
@@ -443,7 +471,7 @@ std::vector<GroundTruth> SyntheticSource::groundTruthAt(double t) const {
     return out;
 }
 
-void SyntheticSource::drawObject(cv::Mat& img, size_t i, double t) const {
+void SyntheticSource::drawObjectFlat(cv::Mat& img, size_t i, double t) const {
     const SynthObject& o = scene_.objects[i];
     const cv::Point2f c = objectPosition(o, t, img.size());
     const float ang = angleAt(o, t);
@@ -475,6 +503,9 @@ void SyntheticSource::drawObject(cv::Mat& img, size_t i, double t) const {
             break;
         }
         case SynthShape::Cluster: {
+            if (i >= clusters_.size()) {
+                break;  // not opened yet
+            }
             for (const auto& berry : clusters_[i]) {
                 const cv::Point2f p = c + rotate(berry.offset, ang);
                 cv::circle(img, fixedPt(p), static_cast<int>(berry.radius * kShiftScale),
@@ -488,11 +519,73 @@ void SyntheticSource::drawObject(cv::Mat& img, size_t i, double t) const {
     }
 }
 
+void SyntheticSource::drawObjectShaded(cv::Mat& img, size_t i, double t) const {
+    const SynthObject& o = scene_.objects[i];
+    const cv::Point2f c = objectPosition(o, t, img.size());
+    const float ang = angleAt(o, t);
+    const SynthTexture tex = o.texture == SynthTexture::Auto ? textureForLabel(o.label) : o.texture;
+    const auto seed = static_cast<uint32_t>(scene_.seed * 131u + i * 7919u);
+
+    switch (o.shape) {
+        case SynthShape::Ellipse: {
+            const cv::Size2f half(o.size.width / 2.f, o.size.height / 2.f);
+            detail::drawShadedEllipsoid(img, c, half, ang, o.color, tex, seed);
+            detail::drawTopDecoration(img, o.label, c, half, ang);
+            break;
+        }
+        case SynthShape::Banana:
+            detail::drawShadedBanana(img, c, o.size.width, o.size.height, ang, o.color, seed);
+            break;
+        case SynthShape::Cluster: {
+            if (i >= clusters_.size()) {
+                break;  // not opened yet
+            }
+            uint32_t k = 0;
+            for (const auto& berry : clusters_[i]) {
+                const cv::Point2f p = c + rotate(berry.offset, ang);
+                detail::drawShadedEllipsoid(img, p, {berry.radius, berry.radius}, ang, berry.color,
+                                            SynthTexture::Smooth, seed + (++k));
+            }
+            break;
+        }
+    }
+}
+
+void SyntheticSource::drawShadow(cv::Mat& img, size_t i, double t) const {
+    const SynthObject& o = scene_.objects[i];
+    const cv::Point2f c = objectPosition(o, t, img.size());
+    const float ang = angleAt(o, t);
+    const float h = std::max(o.size.width, o.size.height);
+    const cv::Point2f offset(3.f + 0.06f * h, 3.f + 0.14f * h);
+    if (o.shape == SynthShape::Banana) {
+        detail::drawSoftShadow(img, c + offset, {o.size.width * 0.5f, o.size.height * 0.9f}, ang,
+                               0.35f);
+    } else {
+        detail::drawSoftShadow(img, c + offset, {o.size.width * 0.52f, o.size.height * 0.45f},
+                               ang, 0.35f);
+    }
+}
+
 void SyntheticSource::renderAt(double t, cv::Mat& bgr) const {
-    bgr.create(scene_.height, scene_.width, CV_8UC3);
-    bgr.setTo(scene_.background);
-    for (size_t i = 0; i < scene_.objects.size(); ++i) {
-        drawObject(bgr, i, t);
+    if (background_.size() == cv::Size(scene_.width, scene_.height)) {
+        background_.copyTo(bgr);
+    } else {  // not opened yet
+        bgr.create(scene_.height, scene_.width, CV_8UC3);
+        bgr.setTo(scene_.background);
+    }
+    if (scene_.shaded) {
+        if (scene_.shadows) {
+            for (size_t i = 0; i < scene_.objects.size(); ++i) {
+                drawShadow(bgr, i, t);
+            }
+        }
+        for (size_t i = 0; i < scene_.objects.size(); ++i) {
+            drawObjectShaded(bgr, i, t);
+        }
+    } else {
+        for (size_t i = 0; i < scene_.objects.size(); ++i) {
+            drawObjectFlat(bgr, i, t);
+        }
     }
 }
 

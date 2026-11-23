@@ -47,6 +47,11 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "detector", cfg.detector);
         readInto(root, "catalog", cfg.catalog);
         readInto(root, "eval", cfg.eval);
+        readInto(root, "oracle_noise", cfg.oracle_noise);
+        readInto(root, "oracle_miss", cfg.oracle_miss);
+        readInto(root, "oracle_fp", cfg.oracle_fp);
+        readInto(root, "track", cfg.track);
+        readInto(root, "tracks_csv", cfg.tracks_csv);
         readInto(root, "mono", cfg.mono);
         readInto(root, "record", cfg.record);
         readInto(root, "record_dir", cfg.record_dir);

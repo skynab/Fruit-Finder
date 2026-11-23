@@ -59,6 +59,7 @@ add_library(fruitfinder_core
     src/sources/opencv_sources.cpp
     src/sources/replay_source.cpp
     src/sources/source_factory.cpp
+    src/sources/synthetic_shading.cpp
     src/sources/synthetic_source.cpp)
 target_include_directories(fruitfinder_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -75,9 +76,22 @@ add_library(fruitfinder_detection
     src/detection/detector_factory.cpp
     src/detection/dnn_detector.cpp
     src/detection/eval.cpp
-    src/detection/fruit.cpp)
+    src/detection/fruit.cpp
+    src/detection/oracle_detector.cpp)
 target_link_libraries(fruitfinder_detection
     PUBLIC fruitfinder_core opencv_dnn
+    PRIVATE fruitfinder_options)
+
+# ---------------------------------------------------------------------------
+# Tracking (Kalman filter, assignment, multi-object tracker, metrics)
+# ---------------------------------------------------------------------------
+add_library(fruitfinder_tracking
+    src/tracking/assignment.cpp
+    src/tracking/kalman.cpp
+    src/tracking/track_eval.cpp
+    src/tracking/tracker.cpp)
+target_link_libraries(fruitfinder_tracking
+    PUBLIC fruitfinder_detection
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
@@ -87,7 +101,7 @@ add_library(fruitfinder_viz
     src/viz/overlay.cpp
     src/viz/viewer.cpp)
 target_link_libraries(fruitfinder_viz
-    PUBLIC fruitfinder_core fruitfinder_detection opencv_highgui
+    PUBLIC fruitfinder_core fruitfinder_detection fruitfinder_tracking opencv_highgui
     PRIVATE fruitfinder_options)
 
 # ---------------------------------------------------------------------------
@@ -99,6 +113,7 @@ add_executable(fruitfinder
 target_link_libraries(fruitfinder PRIVATE
     fruitfinder_core
     fruitfinder_detection
+    fruitfinder_tracking
     fruitfinder_viz
     fruitfinder_options)
 

@@ -74,4 +74,30 @@ void drawDetections(cv::Mat& bgr, const std::vector<Detection>& dets) {
     }
 }
 
+void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks,
+                const std::unordered_map<uint32_t, std::deque<cv::Point2f>>& trails) {
+    for (const Track& t : tracks) {
+        if (t.state == TrackState::Tentative) {
+            continue;
+        }
+        const bool lost = t.state == TrackState::Lost;
+        const cv::Scalar c = lost ? cv::Scalar(150, 150, 150) : idColor(static_cast<int>(t.id));
+        const auto trail = trails.find(t.id);
+        if (trail != trails.end() && trail->second.size() > 1) {
+            const auto& pts = trail->second;
+            for (size_t i = 1; i < pts.size(); ++i) {
+                cv::line(bgr, pts[i - 1], pts[i], c, 1, cv::LINE_AA);
+            }
+        }
+        const cv::Rect r(t.box);
+        cv::rectangle(bgr, r, c, lost ? 1 : 2, cv::LINE_AA);
+        const cv::Point2f ctr = t.center();
+        // Velocity arrow: where the fruit will be in 0.1 s.
+        cv::arrowedLine(bgr, ctr, ctr + t.velocity * 0.1f, c, 1, cv::LINE_AA, 0, 0.2);
+        cv::putText(bgr, cv::format("#%u %s%s", t.id, toString(t.cls), lost ? " (lost)" : ""),
+                    {r.x, std::max(12, r.y - 5)}, cv::FONT_HERSHEY_SIMPLEX, 0.5, c, 1,
+                    cv::LINE_AA);
+    }
+}
+
 }  // namespace fruitfinder

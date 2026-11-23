@@ -28,8 +28,18 @@ loop: 0
 detector: "none"
 # catalog: fruit catalog for the classical detector ("" = built-in)
 catalog: ""
-# eval: 1 = score detections against synthetic ground truth
+# eval: 1 = score detections (and tracks) against synthetic ground truth
 eval: 0
+# oracle_*: degrade the synthetic "oracle" detector (--detector=oracle)
+oracle_noise: 0
+oracle_miss: 0
+oracle_fp: 0
+
+# Tracking
+# track: 1 = run the multi-object tracker on the detections
+track: 0
+# tracks_csv: write confirmed tracks per frame to this CSV ("" = off)
+tracks_csv: ""
 
 # Processing / output
 # mono: 1 = convert to 8-bit grayscale (what OptiTrack cameras deliver)
