@@ -383,7 +383,7 @@ bool SyntheticSource::open() {
             logError("Could not write ground truth to " + gt_path_.string());
             return false;
         }
-        gt_file_ << "frame,t_ns,object_id,label,cx,cy,x,y,w,h,angle_deg\n";
+        gt_file_ << "frame,t_ns,object_id,label,cx,cy,x,y,w,h,angle_deg,visible\n";
     }
     index_ = 0;
     return true;
@@ -474,7 +474,97 @@ std::vector<GroundTruth> SyntheticSource::groundTruthAt(double t) const {
         gt.box = cv::Rect2f(x0, y0, x1 - x0, y1 - y0);
         out.push_back(gt);
     }
+    computeVisibility(out);
     return out;
+}
+
+void SyntheticSource::computeVisibility(std::vector<GroundTruth>& gt) const {
+    const cv::Rect2f frame(0.f, 0.f, static_cast<float>(scene_.width),
+                           static_cast<float>(scene_.height));
+    for (size_t i = 0; i < gt.size(); ++i) {
+        GroundTruth& g = gt[i];
+        const cv::Rect2f& b = g.box;
+        bool covered = false;  // could anything drawn later be in front of it?
+        for (size_t j = i + 1; j < gt.size() && !covered; ++j) {
+            covered = (gt[j].box & b).area() > 0.f;
+        }
+        if (!covered && (b & frame) == b) {
+            g.visible = 1.f;  // the common case, no rasterising needed
+            g.visible_box = b;
+            continue;
+        }
+        // Rasterise the shape in a mask covering its whole box (also the off-image part),
+        // then erase what is off-image or under objects drawn later.
+        const int rx = static_cast<int>(std::floor(b.x)) - 1;
+        const int ry = static_cast<int>(std::floor(b.y)) - 1;
+        const cv::Rect roi(rx, ry, static_cast<int>(std::ceil(b.x + b.width)) + 1 - rx,
+                           static_cast<int>(std::ceil(b.y + b.height)) + 1 - ry);
+        if (roi.width <= 0 || roi.height <= 0) {
+            g.visible = 0.f;
+            g.visible_box = {};
+            continue;
+        }
+        const cv::Point2f off(static_cast<float>(roi.x), static_cast<float>(roi.y));
+        cv::Mat shape = cv::Mat::zeros(roi.size(), CV_8U);
+        drawObjectMask(shape, i, g.center - off, g.angle_deg, 255);
+        const int full = cv::countNonZero(shape);
+        cv::Mat mask = cv::Mat::zeros(roi.size(), CV_8U);
+        const cv::Rect on_image =
+            cv::Rect(-roi.x, -roi.y, scene_.width, scene_.height) & cv::Rect(cv::Point(), roi.size());
+        if (full > 0 && on_image.area() > 0) {
+            shape(on_image).copyTo(mask(on_image));
+        }
+        for (size_t j = i + 1; j < gt.size(); ++j) {
+            if ((gt[j].box & b).area() > 0.f) {
+                drawObjectMask(mask, j, gt[j].center - off, gt[j].angle_deg, 0);
+            }
+        }
+        const int vis = full > 0 ? cv::countNonZero(mask) : 0;
+        g.visible = full > 0 ? static_cast<float>(vis) / static_cast<float>(full) : 0.f;
+        if (vis > 0) {
+            const cv::Rect r = cv::boundingRect(mask);
+            // Pixel bounds overshoot the exact shape by up to half a pixel; clip to the box.
+            g.visible_box = b & cv::Rect2f(static_cast<float>(r.x + roi.x),
+                                           static_cast<float>(r.y + roi.y),
+                                           static_cast<float>(r.width),
+                                           static_cast<float>(r.height));
+        } else {
+            g.visible_box = {};
+        }
+    }
+}
+
+void SyntheticSource::drawObjectMask(cv::Mat& mask, size_t i, cv::Point2f c, float ang,
+                                     uchar value) const {
+    const SynthObject& o = scene_.objects[i];
+    const cv::Scalar v(value);
+    switch (o.shape) {
+        case SynthShape::Ellipse:
+            cv::ellipse(mask, cv::RotatedRect(c, o.size, ang), v, cv::FILLED, cv::LINE_8);
+            break;
+        case SynthShape::Banana: {
+            const auto spine = bananaSpine(o, c, ang);
+            std::vector<cv::Point> pts;
+            pts.reserve(spine.size());
+            for (const auto& p : spine) {
+                pts.push_back(fixedPt(p));
+            }
+            const int thick = std::max(1, static_cast<int>(std::lround(o.size.height)));
+            cv::polylines(mask, pts, false, v, thick, cv::LINE_8, kShift);
+            break;
+        }
+        case SynthShape::Cluster:
+            if (i < clusters_.size()) {
+                for (const auto& berry : clusters_[i]) {
+                    cv::circle(mask, fixedPt(c + rotate(berry.offset, ang)),
+                               static_cast<int>(berry.radius * kShiftScale), v, cv::FILLED,
+                               cv::LINE_8, kShift);
+                }
+            } else {
+                cv::ellipse(mask, cv::RotatedRect(c, o.size, ang), v, cv::FILLED, cv::LINE_8);
+            }
+            break;
+    }
 }
 
 void SyntheticSource::drawObjectFlat(cv::Mat& img, size_t i, double t) const {
@@ -641,11 +731,11 @@ bool SyntheticSource::read(Frame& out) {
     last_gt_ = groundTruthAt(t);
     if (gt_file_.is_open()) {
         for (const auto& g : last_gt_) {
-            gt_file_ << cv::format("%lld,%lld,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f\n",
+            gt_file_ << cv::format("%lld,%lld,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.3f\n",
                                    static_cast<long long>(index_),
                                    static_cast<long long>(out.t_ns), g.object_id, g.label.c_str(),
                                    g.center.x, g.center.y, g.box.x, g.box.y, g.box.width,
-                                   g.box.height, g.angle_deg);
+                                   g.box.height, g.angle_deg, g.visible);
         }
     }
     ++index_;

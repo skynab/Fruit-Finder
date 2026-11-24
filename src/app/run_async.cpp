@@ -61,7 +61,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
             }
             track_eval.add(trackingTruthFromSynthetic(
                                synthetic->groundTruthAt(nsToSeconds(f.t_ns)), f.image.size()),
-                           out);
+                           out, f.image.size());
         }
     });
 

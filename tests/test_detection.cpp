@@ -10,6 +10,7 @@
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/detection/fruit.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
+#include "fruitfinder/tracking/track_eval.hpp"
 
 using namespace fruitfinder;
 namespace fs = std::filesystem;
@@ -261,6 +262,29 @@ TEST(TruthFromSynthetic, ClipsAndIgnoresOffscreen) {
     EXPECT_FALSE(t[0].ignore);
     EXPECT_TRUE(t[1].ignore);
     EXPECT_FLOAT_EQ(t[1].box.x, 0.f);
+}
+
+TEST(TruthFromSynthetic, UsesVisiblePartAndIgnoresHiddenFruit) {
+    std::vector<GroundTruth> gt(2);
+    gt[0].label = "apple";
+    gt[0].box = {10, 10, 40, 40};
+    gt[0].visible = 0.6f;               // right part behind something
+    gt[0].visible_box = {10, 10, 25, 40};
+    gt[1].label = "orange";
+    gt[1].box = {60, 10, 30, 30};
+    gt[1].visible = 0.2f;               // mostly hidden
+    gt[1].visible_box = {60, 10, 8, 30};
+    const auto t = truthFromSynthetic(gt, {100, 100});
+    ASSERT_EQ(t.size(), 2u);
+    EXPECT_FALSE(t[0].ignore);
+    EXPECT_EQ(t[0].box, gt[0].visible_box);  // detectors see the visible part
+    EXPECT_TRUE(t[1].ignore);
+    // Trackers are scored on where the whole fruit is.
+    const auto tt = trackingTruthFromSynthetic(gt, {100, 100});
+    ASSERT_EQ(tt.size(), 2u);
+    EXPECT_EQ(tt[0].box, gt[0].box);
+    EXPECT_FALSE(tt[0].ignore);
+    EXPECT_TRUE(tt[1].ignore);
 }
 
 // ---------------------------------------------------------------- factory

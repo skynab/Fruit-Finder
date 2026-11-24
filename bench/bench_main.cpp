@@ -224,7 +224,7 @@ void benchHighRate(const std::string& scene_path, int frames, int latency, int p
         for (const Track* t : tracker.activeTracks()) {
             out.push_back({t->id, t->box});
         }
-        eval.add(truth, out);
+        eval.add(truth, out, f.image.size());
         for (const auto& g : truth) {
             if (g.ignore) continue;
             auto& po = per_object[g.id];

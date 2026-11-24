@@ -105,7 +105,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `dnn:config/models/yolox_nano_coco.yaml` | YOLOX-Nano (COCO): same classes, ~35 ms/frame, less accurate |
 | `dnn:config/models/fruit_yolox_s.yaml` | custom YOLOX for all 10 fruit, colour + grayscale — you train it (see [training/README.md](training/README.md)) |
 | `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
-| `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Tests the tracker independently of detector quality. |
+| `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Like a real detector it does not see fruit hidden behind others, and reports only the visible part of partly hidden ones. Tests the tracker independently of detector quality. |
 
 The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
 
@@ -147,6 +147,14 @@ All timing settings are in seconds, so the tracker behaves the same at 30 and 50
 The viewer shows track ids, trails and velocity arrows (see *Track output* below for
 files and streaming). With `--eval` on a synthetic source it also prints MOTA, IDF1,
 ID switches and centre error.
+
+Fruit that disappear for a while (behind another fruit, a hand, or out of the detector's
+view) keep their id: a lost track is no longer reported but is kept for 3 s, and a new
+detection takes it back if it is the same class and within a distance that grows with
+the time it was gone. A fruit partly hidden behind another detected object keeps its
+full size and true centre instead of shrinking to its visible part. Once the detector
+has been consistent about a fruit's class, detections of another class are never
+assigned to it, so two fruit passing behind the same occluder do not swap ids.
 
 ```powershell
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/tracking_crossing.yaml --detector=classical --track
@@ -306,7 +314,10 @@ Micro-benchmarks and a deterministic latency simulation:
 
 Scenes are YAML files describing fruit shapes (ellipse, banana, cluster), colours and
 motions (linear with wall bounces, circle, ballistic with gravity). Motion is analytic, so
-ground truth is exact and identical at any simulated frame rate. Examples:
+ground truth is exact and identical at any simulated frame rate. Ground truth includes
+how much of each fruit is visible (objects listed later are drawn in front); `--eval`
+ignores fruit that are mostly hidden, scores detections against the visible part and
+tracks against the whole fruit. Examples:
 Fruit are rendered with 3-D shading, fruit-specific surface texture (peel, stripes,
 seeds, pineapple diamonds, banana ridges and tips), stems, soft shadows and an optional
 textured background (`shaded: 0` gives the old flat look).

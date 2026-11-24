@@ -223,8 +223,17 @@ TEST(TrackerHighRate, FalseDetectionOnBackgroundDiesWithoutRedetection) {
     tracker.mergeDetections({fake}, f);
     tracker.mergeDetections({fake}, f);  // confirmed by a second hit
     ASSERT_EQ(tracker.activeTracks().size(), 1u);
-    // The template keeps matching the static background, but no new detections arrive.
+    // The template keeps matching the static background, but no new detections arrive:
+    // after the re-detection timeout the track is no longer reported...
     for (int i = 0; i < 120 && src.read(f); ++i) {
+        tracker.step(f);
+    }
+    EXPECT_TRUE(tracker.activeTracks().empty());
+    ASSERT_EQ(tracker.tracks().size(), 1u);
+    EXPECT_EQ(tracker.tracks()[0].state, TrackState::Lost);
+    // ...and once it has been lost for max_coast_s, it is deleted.
+    const int coast_frames = static_cast<int>(tracker.config().max_coast_s * s.fps) + 1;
+    for (int i = 0; i < coast_frames && src.read(f); ++i) {
         tracker.step(f);
     }
     EXPECT_TRUE(tracker.tracks().empty());
@@ -285,7 +294,7 @@ TEST(Pipeline, AsyncDetectorWithLatencyTracksHighSpeedScene) {
         }
         eval.add(trackingTruthFromSynthetic(syn->groundTruthAt(nsToSeconds(f.t_ns)),
                                             f.image.size()),
-                 out);
+                 out, f.image.size());
     });
     ASSERT_TRUE(pipeline.start());
     pipeline.wait();

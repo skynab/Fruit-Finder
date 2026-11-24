@@ -21,7 +21,11 @@ std::vector<TruthObject> trackingTruthFromSynthetic(const std::vector<GroundTrut
         if (!cls || *cls == FruitClass::Unknown) {
             continue;
         }
-        out.push_back({g.object_id, boxes[k].box, boxes[k].ignore});
+        // Trackers are scored on the whole object (where it really is), not just the
+        // visible part; fruit that is mostly hidden is ignored.
+        const cv::Rect2f frame(0.f, 0.f, static_cast<float>(image.width),
+                               static_cast<float>(image.height));
+        out.push_back({g.object_id, g.box & frame, boxes[k].ignore});
         ++k;
     }
     return out;
@@ -32,7 +36,19 @@ cv::Point2f centerOf(const cv::Rect2f& r) { return {r.x + r.width / 2.f, r.y + r
 }  // namespace
 
 void TrackingEvaluator::add(const std::vector<TruthObject>& truth,
-                            const std::vector<TrackOutput>& tracks) {
+                            const std::vector<TrackOutput>& tracks_in, cv::Size image) {
+    // Truth boxes are clipped to the image, so clip the tracks too: a tracker may (rightly)
+    // report the whole box of a fruit that is partly off-image.
+    std::vector<TrackOutput> clipped;
+    if (image.area() > 0) {
+        const cv::Rect2f frame(0.f, 0.f, static_cast<float>(image.width),
+                               static_cast<float>(image.height));
+        clipped = tracks_in;
+        for (auto& o : clipped) {
+            o.box &= frame;
+        }
+    }
+    const std::vector<TrackOutput>& tracks = image.area() > 0 ? clipped : tracks_in;
     ++s_.frames;
     std::vector<int> truth_match(truth.size(), -1);   // truth index -> track index
     std::vector<bool> track_used(tracks.size(), false);

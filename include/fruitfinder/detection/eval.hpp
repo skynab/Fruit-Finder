@@ -15,12 +15,13 @@ namespace fruitfinder {
 struct TruthBox {
     cv::Rect2f box;
     FruitClass cls = FruitClass::Unknown;
-    bool ignore = false;  ///< mostly off-image: neither a hit nor a miss
+    bool ignore = false;  ///< mostly hidden or off-image: neither a hit nor a miss
 };
 
-/// Convert synthetic ground truth into TruthBoxes, clipped to the image. Objects with
-/// less than @p min_visible of their box inside the image are marked ignore; labels
-/// that are not fruit names are dropped.
+/// Convert synthetic ground truth into TruthBoxes: the visible part of each object
+/// (clipped to the image, minus what objects in front hide). Objects with less than
+/// @p min_visible of their shape visible are marked ignore; labels that are not fruit
+/// names are dropped.
 [[nodiscard]] std::vector<TruthBox> truthFromSynthetic(const std::vector<GroundTruth>& gt,
                                                        cv::Size image,
                                                        float min_visible = 0.5f);

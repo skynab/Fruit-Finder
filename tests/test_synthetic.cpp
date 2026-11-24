@@ -185,6 +185,42 @@ TEST(SyntheticSource, GroundTruthBoxMatchesDrawnPixels) {
     EXPECT_NEAR(drawn.height, truth.height, 3.0);
 }
 
+TEST(SyntheticSource, VisibilityAccountsForOcclusionAndImageEdges) {
+    SynthScene s;
+    s.width = 300;
+    s.height = 200;
+    const auto add = [&](const char* label, cv::Point2f pos, cv::Size2f size) {
+        SynthObject o;
+        o.label = label;
+        o.size = size;
+        o.motion = SynthMotion::Circle;  // radius 0: stays exactly at `position`
+        o.radius = 0.f;
+        o.position = pos;
+        s.objects.push_back(o);
+    };
+    add("apple", {100, 100}, {40, 40});     // right part behind the orange
+    add("blueberry", {125, 100}, {10, 10}); // entirely behind the orange
+    add("orange", {120, 100}, {40, 40});    // drawn later = in front
+    add("lemon", {0, 150}, {40, 30});       // half off the left edge
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    const auto gt = src.groundTruthAt(0.0);
+    ASSERT_EQ(gt.size(), 4u);
+    // Two r = 20 discs 20 px apart overlap by 39% of a disc; the visible part of the
+    // apple spans x 80..110 (where the circles cross) and its full height.
+    EXPECT_NEAR(gt[0].visible, 0.61, 0.03);
+    EXPECT_NEAR(gt[0].visible_box.x, 80.f, 1.5);
+    EXPECT_NEAR(gt[0].visible_box.width, 30.f, 2.0);
+    EXPECT_NEAR(gt[0].visible_box.height, 40.f, 2.0);
+    EXPECT_FLOAT_EQ(gt[1].visible, 0.f);
+    EXPECT_TRUE(gt[1].visible_box.empty());
+    EXPECT_FLOAT_EQ(gt[2].visible, 1.f);
+    EXPECT_EQ(gt[2].visible_box, gt[2].box);
+    EXPECT_NEAR(gt[3].visible, 0.5, 0.03);
+    EXPECT_NEAR(gt[3].visible_box.x, 0.f, 0.5);
+    EXPECT_NEAR(gt[3].visible_box.width, 20.f, 1.5);
+}
+
 TEST(SyntheticSource, MonoFormatAndMotionBlur) {
     SynthScene s = defaultScene();
     s.format = PixelFormat::Mono8;

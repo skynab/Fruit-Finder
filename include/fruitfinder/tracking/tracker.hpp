@@ -28,14 +28,44 @@ struct TrackerConfig {
     float min_gate_size_frac = 1.0f;  ///< centres closer than this x track size always pass the
                                       ///< gate (keeps small fast fruit at high fps from falling out)
     float class_mismatch_cost = 0.6f; ///< added cost for a class disagreement (< 0 = forbid)
+    int class_lock_hits = 10;         ///< a track whose class the detector has been consistent
+    float class_lock_share = 0.9f;    ///< about (this many detections, this share of the votes)
+                                      ///< takes no detections of another class: they are another
+                                      ///< fruit (e.g. two passing behind the same occluder)
+                                      ///< rather than class flicker. 0 hits = never lock
     int confirm_hits = 3;             ///< update(): detections needed to confirm a new track
     double tentative_timeout_s = 0.25;///< unconfirmed tracks die after this long without detection
-    double max_coast_s = 1.0;         ///< tracks die after this long unseen
+    double max_coast_s = 3.0;         ///< lost tracks are kept this long unseen (e.g. behind
+                                      ///< something) so the fruit gets its old id back
+
+    // Occlusion: lost tracks and partly hidden fruit
+    double reid_after_s = 0.3;        ///< tracks unseen longer than this are re-identified with
+                                      ///< the two rules below instead of the normal gate (the
+                                      ///< Kalman uncertainty grows far too fast to be a useful
+                                      ///< gate after a while)
+    bool reid_same_class = true;      ///< ...only by a detection of the same class (unless it
+                                      ///< overlaps the track: likely just class flicker)
+    float reid_drift_sizes_per_s = 1.5f; ///< ...only by a detection within one track size plus
+                                      ///< this many sizes per second unseen of where the track
+                                      ///< was predicted,
+    float reid_speed_factor = 2.0f;   ///< ...plus this x the distance it was predicted to move
+                                      ///< (2: it may have turned back, e.g. bounced)
+    bool complete_occluded = true;    ///< a detection that shrank on one side only (its other
+                                      ///< edge stayed where the track predicted it), with that
+                                      ///< side on another detected object, is a fruit partly
+                                      ///< hidden behind it: keep the track's size, anchored on
+                                      ///< the edge that is still visible
+    float occluded_shrink = 0.05f;    ///< "shrank": by at least this fraction of the track's
+                                      ///< size (and 2 px). Small, because a fruit sliding behind
+                                      ///< something shrinks a little per frame and the track's
+                                      ///< size would otherwise follow it down
 
     // High-rate mode (step() + mergeDetections())
     int confirm_detections = 2;       ///< detections needed to confirm a new track
-    double redetect_timeout_s = 0.6;  ///< a track must be re-detected at least this often (the
-                                      ///< template alone could follow background forever)
+    double redetect_timeout_s = 0.2;  ///< a track not re-detected for this long (or 3 detector
+                                      ///< periods, if longer) is lost: the template alone could
+                                      ///< be following background or another fruit. It keeps
+                                      ///< its id for max_coast_s in case it is detected again
     int max_catchup_steps = 24;       ///< new tracks from late detections replay at most this
                                       ///< many (evenly spaced) recent frames, bounding the cost
     RefineConfig refine;
@@ -129,7 +159,13 @@ private:
     using ApplyFn = std::function<void(Track&, const Detection&)>;
 
     [[nodiscard]] double gatedCost(const Track& t, const Detection& d, const cv::Rect2f& ref,
-                                   bool use_mahalanobis) const;
+                                   bool use_mahalanobis, int64_t t_ns) const;
+    /// Whether @p t's class is settled (see TrackerConfig::class_lock_hits).
+    [[nodiscard]] bool classLocked(const Track& t) const;
+    /// Box of detection @p d (an element of @p dets) to apply to a track predicted at @p ref:
+    /// completed to the track's size when another detection hides part of it.
+    [[nodiscard]] cv::Rect2f visibleToFull(const Detection& d, const cv::Rect2f& ref,
+                                           const std::vector<Detection>& dets) const;
     void associate(const std::vector<size_t>& track_idx, const std::vector<size_t>& det_idx,
                    const std::vector<Detection>& dets, std::vector<bool>& track_matched,
                    std::vector<bool>& det_used, const CostFn& cost, const ApplyFn& apply);

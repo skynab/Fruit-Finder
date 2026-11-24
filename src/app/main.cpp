@@ -491,7 +491,7 @@ int main(int argc, char** argv) {
                     for (const Track* t : active) {
                         eval_tracks.push_back({t->id, t->box});
                     }
-                    track_eval.add(truth, eval_tracks);
+                    track_eval.add(truth, eval_tracks, frame.image.size());
                 }
             }
         }

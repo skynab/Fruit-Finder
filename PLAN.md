@@ -355,10 +355,31 @@ track CSV has the same information), real-fruit webcam check. Findings:
   (covariance inflation when the normalised innovation is large), higher acceleration
   noise, and a minimum gate of one object size.
 - Classical detector + tracker, 300 frames each: crossing IDF1 0.87, crowd (20 fruit)
-  0.91, thrown 240 fps 0.95, occlusion 0.64 (12 ID switches). The occlusion gap comes
-  from fruit re-emerging half-hidden (truncated boxes); with exact boxes it is ≥ 0.85.
-  Candidate fixes: appearance cue in the cost, longer re-identification window,
-  occlusion-aware box handling.
+  0.91, thrown 240 fps 0.95, occlusion 0.64 (12 ID switches).
+- Occlusion handling (done). The evaluation itself was wrong first: synthetic ground
+  truth had no visibility, so fruit fully behind the watermelon counted as misses and
+  the oracle saw through it. Ground truth now has a pixel-exact visible fraction and
+  visible box; mostly hidden fruit are ignored, detections are scored on the visible
+  part, tracks on the whole fruit (clipped to the image). Then the real causes of the
+  ID switches: (1) fruit stayed hidden ~1.8 s but tracks died after 1 s; (2) a lost
+  track's Kalman gate grew so wide it took any detection anywhere, even of another
+  class (the apple's track took over the orange); (3) in `--async` mode, template
+  matching kept lost tracks alive on similar-looking fruit, and two fruit passing
+  behind the same occluder swapped tracks. Fixes: lost tracks kept 3 s; after 0.3 s
+  unseen they are re-identified only by a detection of their own class within one size
+  + 1.5 sizes/s + 2× the predicted travel of the prediction; lost tracks no longer
+  template-match (only a detection revives them); a track's class locks once the
+  detector has agreed ≥ 10 times with ≥ 90 % of the votes; a track sitting on a
+  detection of another class without getting one of its own is lost; tracks not
+  re-detected for 0.2 s (or 3 detector periods) become lost instead of being deleted;
+  a detection cut off on one side by another detection is completed to the track's
+  size. Classical detector, 600 frames, IDF1 before → after (sync / async):
+  occlusion 0.61 → 0.97 (24 → 0 ID switches) / 0.53 → 0.85; crowd 0.87 → 0.95 /
+  0.73 → 0.84; crossing 0.92 → 0.95 / 0.69 → 0.80; fruit_mix 0.58 → 0.79 /
+  0.45 → 0.67; thrown 240 fps unchanged / 0.74 → 0.84. MOTA within ±0.02 except
+  occlusion and crowd async, which improved.
+- Still open: no appearance cue, so two same-class fruit can still swap when they
+  cross closely; re-identification relies on class + position only.
 - Synthetic data: shaded/textured rendering made the COCO YOLOX-S find synthetic
   bananas (recall 0.89) and oranges (0.67), so synthetic scenes now exercise the DNN
   path too. `tools/make_synthetic_data.cmake` renders all scenes to recordings + ground
@@ -476,7 +497,10 @@ Lessons (each was a real bug found with the simulation):
 Known limits / next steps:
 - Box *size* only comes from detections, so fast-spinning elongated fruit (banana) have
   stale box shapes at high latency (centre is fine, IoU suffers).
-- Crossing fruit can pull a template onto the wrong fruit until the next detection.
+- Crossing fruit can pull a template onto the wrong fruit until the next detection. Now
+  bounded: a class-locked track on another fruit's detection is dropped to lost at once,
+  and any track not re-detected for 0.2 s (or 3 detector periods) is lost (it keeps its
+  id for a later detection).
 - New tracks need two detections: start-up delay ≈ latency + detector period.
 - ~~Large search windows cost up to ~0.6 ms/track~~ done: coarse-to-fine search (1/2 or
   1/4 resolution first, best 2 coarse peaks refined at full template resolution) and a

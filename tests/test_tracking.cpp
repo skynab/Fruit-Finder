@@ -49,21 +49,12 @@ TrackingSummary runPipeline(SyntheticSource& src, IDetector& detector, int frame
     Frame f;
     for (int i = 0; i < frames && src.read(f); ++i) {
         tracker.update(detector.detect(f), f.t_ns);
-        const auto boxes = truthFromSynthetic(src.groundTruth(), f.image.size());
-        std::vector<TruthObject> truth;
-        size_t k = 0;
-        for (const auto& g : src.groundTruth()) {
-            if (!parseFruitClass(g.label)) {
-                continue;
-            }
-            truth.push_back({g.object_id, boxes[k].box, boxes[k].ignore});
-            ++k;
-        }
+        const auto truth = trackingTruthFromSynthetic(src.groundTruth(), f.image.size());
         std::vector<TrackOutput> out;
         for (const Track* t : tracker.activeTracks()) {
             out.push_back({t->id, t->box});
         }
-        eval.add(truth, out);
+        eval.add(truth, out, f.image.size());
     }
     return eval.summary();
 }
@@ -197,6 +188,91 @@ TEST(Tracker, CoastsThroughShortGapAndKeepsId) {
     EXPECT_EQ(tr.activeTracks()[0]->id, id);
 }
 
+TEST(Tracker, ReidentifiesAfterLongOcclusion) {
+    // Hidden for 1.8 s (e.g. behind a watermelon), then back a little off its predicted
+    // path (no overlap with the prediction): it gets its old id back.
+    Tracker tr;
+    int64_t t = 0;
+    const int64_t dt = secondsToNs(1.0 / 30.0);
+    float x = 100;
+    for (int i = 0; i < 15; ++i, t += dt, x += 5) {  // 150 px/s
+        tr.update({det(x, 200, 40, 40)}, t);
+    }
+    ASSERT_EQ(tr.activeTracks().size(), 1u);
+    const uint32_t id = tr.activeTracks()[0]->id;
+    for (int i = 0; i < 54; ++i, t += dt, x += 5) {
+        tr.update({}, t);
+    }
+    tr.update({det(x, 260, 40, 40)}, t);
+    ASSERT_EQ(tr.activeTracks().size(), 1u);
+    EXPECT_EQ(tr.activeTracks()[0]->id, id);
+}
+
+TEST(Tracker, LostTrackIsNotTakenOverByOtherFruit) {
+    Tracker tr;
+    int64_t t = 0;
+    const int64_t dt = secondsToNs(1.0 / 30.0);
+    float x = 100;
+    for (int i = 0; i < 15; ++i, t += dt, x += 5) {
+        tr.update({det(x, 200, 40, 40)}, t);
+    }
+    const uint32_t id = tr.activeTracks().at(0)->id;
+    for (int i = 0; i < 30; ++i, t += dt, x += 5) {  // hidden for 1 s
+        tr.update({}, t);
+    }
+    // An orange shows up next to where the apple should be, and an apple far away.
+    for (int i = 0; i < 4; ++i, t += dt, x += 5) {
+        tr.update({det(x, 260, 40, 40, FruitClass::Orange), det(x + 500, 450, 40, 40)}, t);
+    }
+    ASSERT_EQ(tr.activeTracks().size(), 2u);
+    for (const Track* a : tr.activeTracks()) {
+        EXPECT_NE(a->id, id) << toString(a->cls);
+    }
+}
+
+TEST(Tracker, SettledClassTakesNoOtherClass) {
+    Tracker tr;
+    int64_t t = 0;
+    const int64_t dt = secondsToNs(1.0 / 30.0);
+    for (int i = 0; i < 12; ++i, t += dt) {
+        tr.update({det(100, 100, 40, 40)}, t);
+    }
+    const uint32_t id = tr.activeTracks().at(0)->id;
+    // Twelve apple detections in a row: an orange right on top of it is another fruit.
+    tr.update({det(101, 100, 40, 40, FruitClass::Orange)}, t);
+    ASSERT_EQ(tr.tracks().size(), 2u);
+    for (const Track& k : tr.tracks()) {
+        EXPECT_EQ(k.cls, k.id == id ? FruitClass::Apple : FruitClass::Orange);
+    }
+}
+
+TEST(Tracker, PartlyHiddenFruitKeepsItsSizeAndCentre) {
+    // A 40 px apple moving right slides behind a (detected) watermelon whose left edge is
+    // at x = 300. The detector only sees the visible part of the apple.
+    Tracker tr;
+    int64_t t = 0;
+    const int64_t dt = secondsToNs(1.0 / 30.0);
+    const Detection melon = det(400, 200, 200, 160, FruitClass::Watermelon);
+    float x = 200;
+    for (; x <= 310; x += 5, t += dt) {
+        const float x0 = x - 20.f;
+        const float x1 = std::min(x + 20.f, 300.f);
+        Detection apple = det((x0 + x1) / 2.f, 200, x1 - x0, 40);
+        tr.update({melon, apple}, t);
+    }
+    x -= 5;
+    const Track* apple = nullptr;
+    for (const Track* a : tr.activeTracks()) {
+        if (a->cls == FruitClass::Apple) {
+            apple = a;
+        }
+    }
+    ASSERT_NE(apple, nullptr);
+    EXPECT_NEAR(apple->center().x, x, 3.0);      // visible part's centre would be x - 10
+    EXPECT_NEAR(apple->box.width, 40.f, 3.0);    // visible width is 10
+    EXPECT_NEAR(apple->velocity.x, 150.f, 20.0); // not slowed down by the shrinking box
+}
+
 TEST(Tracker, DeletesAfterMaxCoast) {
     Tracker tr;
     for (int i = 0; i < 5; ++i) {
@@ -204,7 +280,7 @@ TEST(Tracker, DeletesAfterMaxCoast) {
     }
     tr.update({}, secondsToNs(0.5));
     EXPECT_EQ(tr.tracks().size(), 1u);
-    tr.update({}, secondsToNs(1.5));  // > max_coast_s since last detection
+    tr.update({}, secondsToNs(tr.config().max_coast_s + 0.5));  // > max_coast_s unseen
     EXPECT_TRUE(tr.tracks().empty());
 }
 
@@ -287,12 +363,14 @@ TEST(TrackerScenes, OcclusionKeepsIdentities) {
     ASSERT_TRUE(scene);
     SyntheticSource src(forOracle(*scene));
     ASSERT_TRUE(src.open());
+    // The oracle does not see through the watermelon: fruit behind it get no detections
+    // (and partly hidden ones get their visible box), for up to ~1.8 s at a time.
     OracleDetector::Options o;
     o.position_noise_px = 1.0f;
     OracleDetector detector(src, o);
     const auto s = runPipeline(src, detector, 600);
-    EXPECT_GT(s.idf1, 0.85);
-    EXPECT_LE(s.id_switches, 4);
+    EXPECT_GT(s.idf1, 0.97);
+    EXPECT_EQ(s.id_switches, 0);
 }
 
 TEST(TrackerScenes, HighSpeedThrownFruitAt500Fps) {

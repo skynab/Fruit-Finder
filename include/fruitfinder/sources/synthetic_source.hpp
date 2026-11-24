@@ -79,6 +79,9 @@ struct GroundTruth {
     cv::Point2f center;
     cv::Rect2f box;        ///< axis-aligned bounds of the drawn shape (may extend off-image)
     float angle_deg = 0.f;
+    float visible = 1.f;   ///< fraction of the shape's pixels that can be seen: not behind
+                           ///< objects drawn later (in front) and not off-image
+    cv::Rect2f visible_box;///< bounds of the visible pixels (empty when fully hidden)
 };
 
 /// A small mixed scene (apple, orange, banana, grapes, blueberry, watermelon).
@@ -141,6 +144,12 @@ private:
     void drawObjectFlat(cv::Mat& img, size_t i, double t_s) const;
     void drawObjectShaded(cv::Mat& img, size_t i, double t_s) const;
     void drawShadow(cv::Mat& img, size_t i, double t_s) const;
+    /// Fill object @p i's shape with @p value into an 8-bit mask; @p c is its centre in mask
+    /// coordinates.
+    void drawObjectMask(cv::Mat& mask, size_t i, cv::Point2f c, float angle_deg,
+                        uchar value) const;
+    /// Fill in visible / visible_box of @p gt (all objects at one time, in drawing order).
+    void computeVisibility(std::vector<GroundTruth>& gt) const;
 
     SynthScene scene_;
     cv::Mat background_;                        // precomputed, BGR

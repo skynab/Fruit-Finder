@@ -48,17 +48,43 @@ std::vector<const Track*> Tracker::activeTracks() const {
 }
 
 double Tracker::gatedCost(const Track& t, const Detection& d, const cv::Rect2f& ref,
-                          bool use_mahalanobis) const {
+                          bool use_mahalanobis, int64_t t_ns) const {
+    const bool class_mismatch =
+        d.cls != t.cls && d.cls != FruitClass::Unknown && t.cls != FruitClass::Unknown;
+    // Lost for a while: the Kalman uncertainty (tuned for abrupt bounces) has grown so much
+    // that its gate would let the track match anything in the image, so re-identification
+    // rules take over. Short gaps (missed detections, bounces) keep the normal gate.
+    const double unseen_s = std::max(0.0, nsToSeconds(t_ns - t.last_seen_ns));
+    const bool long_lost = t.state == TrackState::Lost && unseen_s > cfg_.reid_after_s;
     const float overlap = iou(ref, d.box);
+    if (long_lost && class_mismatch && cfg_.reid_same_class && overlap < cfg_.min_iou) {
+        // A fruit that reappears somewhere else is still the same kind of fruit; without
+        // this, a lost track drifting on its prediction grabs whatever shows up near it.
+        // (Where it overlaps, a different label is more likely detector class flicker.)
+        return kForbiddenCost;
+    }
     double cost = 1.0 - overlap;
     if (overlap < cfg_.min_iou) {
         // Small or fast objects may not overlap their reference box; accept them only if
         // the centre is close, and make such matches cost more.
         const cv::Point2f off = centerOf(d.box) - centerOf(ref);
         const double dist = std::hypot(off.x, off.y);
-        const double size_gate = cfg_.min_gate_size_frac * std::max(ref.width, ref.height);
+        const double size = std::max(ref.width, ref.height);
+        const double size_gate = cfg_.min_gate_size_frac * size;
         double m2 = 0.0;
-        if (use_mahalanobis) {
+        if (long_lost) {
+            // Re-identification gate around the coasted prediction: grows with the time
+            // unseen, in units of the fruit's own size, plus a multiple of the distance it
+            // was predicted to travel (it may have stopped or turned back meanwhile).
+            const cv::Point2f v = t.kalman.velocity();
+            const double radius = std::max(
+                size_gate, size * (1.0 + cfg_.reid_drift_sizes_per_s * unseen_s) +
+                               cfg_.reid_speed_factor * std::hypot(v.x, v.y) * unseen_s);
+            if (dist > radius) {
+                return kForbiddenCost;
+            }
+            cost += 0.5 * dist / std::max(1.0, radius);
+        } else if (use_mahalanobis) {
             m2 = t.kalman.mahalanobis2(centerOf(d.box));
             if (m2 > cfg_.gate_mahalanobis2 && dist > size_gate) {
                 return kForbiddenCost;
@@ -71,13 +97,80 @@ double Tracker::gatedCost(const Track& t, const Detection& d, const cv::Rect2f& 
             cost += 0.5 * dist / std::max(1.0, size_gate);
         }
     }
-    if (d.cls != t.cls && d.cls != FruitClass::Unknown && t.cls != FruitClass::Unknown) {
-        if (cfg_.class_mismatch_cost < 0.f) {
+    if (class_mismatch) {
+        if (cfg_.class_mismatch_cost < 0.f || classLocked(t)) {
             return kForbiddenCost;
         }
         cost += cfg_.class_mismatch_cost;
     }
     return cost;
+}
+
+bool Tracker::classLocked(const Track& t) const {
+    if (cfg_.class_lock_hits <= 0 || t.hits < cfg_.class_lock_hits ||
+        t.cls == FruitClass::Unknown) {
+        return false;
+    }
+    float total = 0.f;
+    for (float v : t.class_votes) {
+        total += v;
+    }
+    return total > 0.f &&
+           t.class_votes[static_cast<size_t>(t.cls)] >= cfg_.class_lock_share * total;
+}
+
+cv::Rect2f Tracker::visibleToFull(const Detection& d, const cv::Rect2f& ref,
+                                  const std::vector<Detection>& dets) const {
+    const cv::Rect2f& det = d.box;
+    if (!cfg_.complete_occluded) {
+        return det;
+    }
+    // Per axis: if the detection is shorter than the track, one of its edges is
+    // where the track predicted that edge, and the other one is well inside and lies on
+    // another detected object (the one in front), the fruit is partly hidden. Symmetric
+    // shrinking (spin, moving away) moves both edges and is left alone, and without a
+    // detected occluder nothing is assumed.
+    const auto occluderAt = [&](float edge, bool horizontal, bool hidden_after) {
+        for (const Detection& o : dets) {
+            if (&o == &d) {
+                continue;
+            }
+            const cv::Rect2f& b = o.box;
+            const float o0 = horizontal ? b.x : b.y;
+            const float o1 = o0 + (horizontal ? b.width : b.height);
+            const bool across = horizontal ? (b.y < det.y + det.height && b.y + b.height > det.y)
+                                           : (b.x < det.x + det.width && b.x + b.width > det.x);
+            const float m = 0.1f * (horizontal ? det.width : det.height) + 2.f;
+            // The edge lies on the occluder, which extends over the hidden side.
+            if (across && edge >= o0 - m && edge <= o1 + m && (hidden_after ? o1 > edge : o0 < edge)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto complete = [&](bool horizontal, float& o0, float& olen) {
+        const float d0 = horizontal ? det.x : det.y;
+        const float dlen = horizontal ? det.width : det.height;
+        const float r0 = horizontal ? ref.x : ref.y;
+        const float rlen = horizontal ? ref.width : ref.height;
+        if (rlen <= 0.f || dlen > rlen - std::max(2.f, cfg_.occluded_shrink * rlen)) {
+            return;
+        }
+        const float e0 = std::abs(d0 - r0);                    // near edge error
+        const float e1 = std::abs((d0 + dlen) - (r0 + rlen));  // far edge error
+        const float ok = 0.25f * rlen;
+        if (e0 < ok && e0 < 0.5f * e1 && occluderAt(d0 + dlen, horizontal, true)) {
+            o0 = d0;  // near edge visible, far side hidden
+            olen = rlen;
+        } else if (e1 < ok && e1 < 0.5f * e0 && occluderAt(d0, horizontal, false)) {
+            o0 = d0 + dlen - rlen;  // far edge visible, near side hidden
+            olen = rlen;
+        }
+    };
+    cv::Rect2f out = det;
+    complete(true, out.x, out.width);
+    complete(false, out.y, out.height);
+    return out;
 }
 
 void Tracker::noteDetection(Track& t, const Detection& d, int64_t det_t_ns, int confirm_needed) {
@@ -193,10 +286,10 @@ const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, in
     const auto established = [](const Track& t) { return t.state != TrackState::Tentative; };
     const auto tentative = [](const Track& t) { return t.state == TrackState::Tentative; };
     const CostFn cost = [&](const Track& t, const Detection& d) {
-        return gatedCost(t, d, t.kalman.box(), /*use_mahalanobis=*/true);
+        return gatedCost(t, d, t.kalman.box(), /*use_mahalanobis=*/true, t_ns);
     };
     const ApplyFn apply = [&](Track& t, const Detection& d) {
-        t.kalman.update(d.box);
+        t.kalman.update(visibleToFull(d, t.kalman.box(), dets));
         t.box = t.kalman.box();
         t.velocity = t.kalman.velocity();
         t.last_seen_ns = t_ns;
@@ -240,7 +333,10 @@ bool Tracker::refineOn(Track& t, const Frame& frame) {
     t.last_updated_ns = t_ns;
 
     bool found = false;
-    if (rc.enabled && t.appearance.valid()) {
+    // Lost tracks only coast; a detection brings them back. Searching for them with the
+    // ever wider window their growing uncertainty asks for finds other, similar-looking
+    // fruit (e.g. the next one coming out from behind the same occluder).
+    if (rc.enabled && t.appearance.valid() && t.state != TrackState::Lost) {
         ++refine_attempts_;
         const int radius =
             rc.min_radius_px + static_cast<int>(std::ceil(3.0 * t.kalman.positionStd()));
@@ -267,10 +363,8 @@ bool Tracker::refineOn(Track& t, const Frame& frame) {
     t.box = t.kalman.box();
     t.velocity = t.kalman.velocity();
     if (rc.enabled) {
-        if (found && t.state == TrackState::Lost) {
-            t.state = TrackState::Confirmed;
-        } else if (!found && t.state == TrackState::Confirmed &&
-                   t_ns - t.last_seen_ns > secondsToNs(rc.max_miss_s)) {
+        if (!found && t.state == TrackState::Confirmed &&
+            t_ns - t.last_seen_ns > secondsToNs(rc.max_miss_s)) {
             // Short misses (spin, blur) coast on the prediction; longer ones are lost.
             t.state = TrackState::Lost;
         }
@@ -302,17 +396,25 @@ const std::vector<Track>& Tracker::step(const Frame& frame) {
         }
     }
 
-    // Lifecycle. Timeouts stretch with the detector's actual rate, so a slow detector
-    // (e.g. 5 Hz) does not kill tracks between its results.
+    // Lifecycle. A confirmed track not re-detected in time is lost (no longer reported),
+    // but kept for a while so a detection can give the fruit its old id back. Timeouts
+    // stretch with the detector's actual rate, so a slow detector (e.g. 5 Hz) does not
+    // lose tracks between its results.
     const double period = det_period_s_;
+    const int64_t redetect_ns = secondsToNs(std::max(cfg_.redetect_timeout_s, 3.0 * period));
     const int64_t tentative_ns =
         secondsToNs(std::max(cfg_.tentative_timeout_s, 2.5 * period));
-    const int64_t redetect_ns = secondsToNs(std::max(cfg_.redetect_timeout_s, 3.0 * period));
     const int64_t coast_ns = secondsToNs(cfg_.max_coast_s);
+    const int64_t lost_ns = std::max(coast_ns, redetect_ns);
+    for (auto& t : tracks_) {
+        if (t.state == TrackState::Confirmed && t_ns - t.last_merged_ns > redetect_ns) {
+            t.state = TrackState::Lost;
+        }
+    }
     std::erase_if(tracks_, [&](const Track& t) {
         const int64_t since_det = t_ns - t.last_merged_ns;
         const bool dead = (t.state == TrackState::Tentative && since_det > tentative_ns) ||
-                          since_det > redetect_ns || t_ns - t.last_seen_ns > coast_ns;
+                          since_det > lost_ns || t_ns - t.last_seen_ns > coast_ns;
         if (dead) {
             history_.erase(t.id);
         }
@@ -327,7 +429,7 @@ const std::vector<Track>& Tracker::step(const Frame& frame) {
             continue;
         }
         for (const auto& o : tracks_) {
-            if (o.state != TrackState::Tentative && iou(o.box, t.box) > 0.6f) {
+            if (o.state == TrackState::Confirmed && iou(o.box, t.box) > 0.6f) {
                 duplicates.push_back(t.id);
                 break;
             }
@@ -420,19 +522,21 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
     };
     const auto indexOf = [&](const Track& t) { return static_cast<size_t>(&t - tracks_.data()); };
     const CostFn cost = [&](const Track& t, const Detection& d) {
-        return gatedCost(t, d, *ref[indexOf(t)], /*use_mahalanobis=*/false);
+        return gatedCost(t, d, *ref[indexOf(t)], /*use_mahalanobis=*/false, t_k);
     };
     const ApplyFn apply = [&](Track& t, const Detection& d) {
         // Carry the detection forward by how far the track has moved since t_k.
         const cv::Rect2f& ref_box = *ref[indexOf(t)];
+        const cv::Rect2f det_box = visibleToFull(d, ref_box, dets);
+        const bool partly_hidden = det_box != d.box;
         const cv::Point2f moved = t.kalman.center() - centerOf(ref_box);
-        cv::Rect2f now = d.box;
+        cv::Rect2f now = det_box;
         now.x += moved.x;
         now.y += moved.y;
         // The track was off by `drift` at t_k, and (assuming the error persisted) ever since.
         // Fix the recorded history from t_k on as well, so a later detection whose window
         // overlaps this one does not apply the same correction twice.
-        const cv::Point2f drift = centerOf(d.box) - centerOf(ref_box);
+        const cv::Point2f drift = centerOf(det_box) - centerOf(ref_box);
         if (auto h = history_.find(t.id); h != history_.end()) {
             for (auto& e : h->second) {
                 if (e.t_ns >= t_k) {
@@ -449,14 +553,17 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
         t.last_seen_ns = std::max(t.last_seen_ns, last_t_ns_);
         // Re-anchor the appearance. The detection frame is old (detector latency), so for
         // spinning fruit its appearance is stale; the newest frame at the corrected position
-        // gives a current, drift-free template.
+        // gives a current, drift-free template. A partly hidden fruit keeps its old
+        // templates: a new one would include whatever is in front of it.
         Template fresh;
-        if (latest.t_ns == last_t_ns_) {
+        if (partly_hidden) {
+            // keep the current templates
+        } else if (latest.t_ns == last_t_ns_) {
             // The detector's box, carried forward to the newest frame: precise geometry,
             // current appearance.
             fresh = makeTemplate(latest.image, now, cfg_.refine);
         }
-        if (!fresh.valid()) {
+        if (!fresh.valid() && !partly_hidden) {
             fresh = makeTemplate(det_frame.image, d.box, cfg_.refine);
         }
         if (fresh.valid()) {
@@ -473,6 +580,22 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
     associate(pick(established), high, dets, matched, used, cost, apply);
     associate(pick(established), low, dets, matched, used, cost, apply);
     associate(pick(tentative), unused(high), dets, matched, used, cost, apply);
+
+    // A confirmed track that got no detection while one of another class sits right on it
+    // has been following the wrong fruit (its template slid over while two fruit crossed):
+    // stop reporting it, and let a detection of its own class bring it back.
+    for (size_t i = 0; i < matched.size(); ++i) {
+        Track& t = tracks_[i];
+        if (matched[i] || t.state != TrackState::Confirmed || !ref[i] || !classLocked(t)) {
+            continue;
+        }
+        for (const Detection& d : dets) {
+            if (d.cls != t.cls && d.cls != FruitClass::Unknown && iou(*ref[i], d.box) >= 0.5f) {
+                t.state = TrackState::Lost;
+                break;
+            }
+        }
+    }
 
     // New tracks start at the detection's time and position; the next step() predicts
     // them forward and the template search (with a wide window, since the position is

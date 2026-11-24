@@ -17,9 +17,13 @@ std::vector<TruthBox> truthFromSynthetic(const std::vector<GroundTruth>& gt, cv:
         }
         TruthBox t;
         t.cls = *cls;
-        t.box = g.box & frame;
+        // What a detector can see: the visible part (not behind other objects, on-image).
+        // Without visibility information (empty visible_box), the whole box.
         const float full = g.box.area();
-        t.ignore = full <= 0.f || t.box.area() < min_visible * full;
+        const float on_image = full > 0.f ? (g.box & frame).area() / full : 0.f;
+        t.box = (g.visible_box.area() > 0.f ? g.visible_box : g.box) & frame;
+        t.ignore = full <= 0.f || std::min(g.visible, on_image) < min_visible ||
+                   t.box.area() <= 0.f;
         out.push_back(t);
     }
     return out;

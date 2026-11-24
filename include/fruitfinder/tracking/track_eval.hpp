@@ -14,7 +14,8 @@ namespace fruitfinder {
 struct TruthObject {
     int id = 0;
     cv::Rect2f box;
-    bool ignore = false;  ///< mostly off-image: matches to it are neither hits nor errors
+    bool ignore = false;  ///< mostly hidden or off-image: matches to it are neither hits
+                          ///< nor errors
 };
 
 /// One tracker output in one frame.
@@ -25,8 +26,9 @@ struct TrackOutput {
 
 struct GroundTruth;  // synthetic_source.hpp
 
-/// Tracking truth from synthetic ground truth: fruit labels only, boxes clipped to the
-/// image, objects with less than @p min_visible of their box on-image marked ignore.
+/// Tracking truth from synthetic ground truth: fruit labels only, whole-object boxes
+/// clipped to the image, objects with less than @p min_visible of their shape visible
+/// (behind other objects or off-image) marked ignore.
 [[nodiscard]] std::vector<TruthObject> trackingTruthFromSynthetic(
     const std::vector<GroundTruth>& gt, cv::Size image, float min_visible = 0.5f);
 
@@ -50,7 +52,9 @@ class TrackingEvaluator {
 public:
     explicit TrackingEvaluator(float iou_threshold = 0.5f) : thr_(iou_threshold) {}
 
-    void add(const std::vector<TruthObject>& truth, const std::vector<TrackOutput>& tracks);
+    /// @param image  if given, track boxes are clipped to it (like the truth boxes).
+    void add(const std::vector<TruthObject>& truth, const std::vector<TrackOutput>& tracks,
+             cv::Size image = {});
 
     [[nodiscard]] TrackingSummary summary() const;
     [[nodiscard]] std::string report() const;
