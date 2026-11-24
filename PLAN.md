@@ -674,19 +674,37 @@ replays identically on all three OSes.
 
 ## 10. Immediate next steps
 
-1. ~~Phase 0 skeleton: CMake + vcpkg manifest + webcam viewer + tests~~ (done on
-   Windows; Linux/macOS presets and vcpkg features in place but not yet built).
-2. Phase 0 CI: GitHub Actions on Windows/Linux/macOS — the first real check of the
-   Linux and macOS builds. Workflow written; waiting on the first run.
-3. ~~Phase 1 core types, sources (including Synthetic and Replay), and recorder~~ (done
-   on Windows).
-4. ~~Phase 2 COCO detector for a quick banana/apple/orange demo~~ (done on Windows;
-   check with real fruit in front of the webcam).
-5. ~~Phase 3 tracking v1~~ (done on Windows; check with real fruit on the webcam).
-6. ~~Phase 5 high-rate architecture~~ (done on Windows).
-7. Phase 6: ~~raw recording~~ and ~~network frame streaming~~ done; OptiTrack source written but untested — compile and
-   run it against the installed Camera SDK and a camera; then multi-camera sync.
-8. Phase 4: ~~data tooling~~ done; next: gather real images (Open Images + own footage),
-   train on a GPU machine, export ONNX, measure per-class accuracy on real images.
-9. Phase 8: ~~track output (CSV, JSON Lines, UDP)~~ done; OSC / overlay video / runtime
-   controls if needed (depends on who consumes the output, open question 7).
+Done (details in each phase's *Status*):
+
+- ~~Phase 0: CMake + vcpkg skeleton, tests, GitHub Actions CI~~ — CI builds and runs all
+  tests on Windows, Linux and macOS.
+- ~~Phase 1: core types, sources (synthetic, replay, …), recorder~~.
+- ~~Phase 2: classical detector and COCO YOLOX detector~~.
+- ~~Phase 3: tracking~~, including occlusion handling (re-identification, class lock,
+  partly hidden fruit) and the colour appearance cue (`--appearance`); evaluation is
+  visibility-aware.
+- ~~Phase 5: high-rate architecture~~ (async pipeline, template refinement, latency
+  compensation, coarse-to-fine search).
+- ~~Phase 6 (part): raw recording, network frame streaming~~ (`--serve`, `net:`).
+- ~~Phase 4 (part): synthetic data tooling and training recipe~~.
+- ~~Phase 8 (part): track output~~ (CSV, JSON Lines, UDP).
+
+Next, roughly in order (what each needs in brackets):
+
+1. Real-fruit check of detection + tracking in front of a webcam: first real-world
+   numbers for the classical and COCO detectors and the tracker settings [webcam, fruit].
+2. Phase 6: compile and run the OptiTrack source against the Camera SDK; record real
+   high-speed sessions for replay [Windows PC with the Camera SDK and a camera].
+3. Phase 4: gather real images (Open Images + own footage, including grayscale frames
+   from the OptiTrack cameras), train the custom detector, export ONNX, measure
+   per-class accuracy on real images [NVIDIA GPU machine; footage from step 2].
+4. Phase 6: multi-camera sync (SDK frame groups) [two or more cameras].
+5. Real two-machine test of frame streaming (bandwidth, drops) [second PC, wired link].
+6. Small fruit: tiled or ROI inference for blueberries/single grapes, decided on the
+   real scene [real footage].
+7. Phase 8: OSC output, saved video with overlays, runtime controls — only if needed
+   (open question 7: who consumes the output).
+8. Phase 7 (optional): multi-camera 3D [calibration; open question 2].
+9. Tracking, if real footage shows it matters: motion cues for identical-looking
+   same-class fruit crossing closely; box size between detections for fast-spinning
+   elongated fruit (banana).
