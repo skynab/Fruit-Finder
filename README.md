@@ -25,12 +25,56 @@ With vcpkg, no separate OpenCV install is needed: it is built on the first confi
 That first build is slow (about 50 minutes on the development machine); later builds
 reuse vcpkg's binary cache.
 
+## Quick start — Windows
+
+Needs [CMake](https://cmake.org/download/) and a C++ compiler: Visual Studio 2022 or 2026,
+or the Visual Studio Build Tools, with the **Desktop development with C++** workload (it
+also supplies vcpkg). One command from any terminal builds everything and starts fruit
+tracking:
+
+```powershell
+tools\run.cmd
+```
+
+It runs your CMake with its Visual Studio generator (preset `vs`), which finds the MSVC
+compiler by itself, so no Developer PowerShell, `vcvars` or Ninja is needed. It uses
+Visual Studio's bundled vcpkg (or `VCPKG_ROOT` if set), builds `RelWithDebInfo`, and opens
+the viewer on a synthetic scene of fruit crossing paths with the classical detector and
+the tracker. With Visual Studio 2026, CMake must be 4.2 or newer.
+The first build compiles OpenCV (about 50 minutes); after that it only rebuilds what
+changed. Common variations:
+
+```powershell
+tools\run.cmd -Webcam                                   # live webcam 0
+tools\run.cmd -Webcam -Detector yolox-s                 # YOLOX-S (models downloaded on first use)
+tools\run.cmd -Source video:clips/apples.mp4 --tracks_csv=tracks.csv
+tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
+```
+
+Options: `-Source`, `-Webcam`, `-Detector` (`classical`, `yolox-s`, `yolox-nano`, `oracle`,
+`none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
+(`vs-release`, `vs-debug`, or the Ninja presets `msvc-release`/`msvc-debug`), `-Rebuild`,
+`-NoBuild`; any other `--option` goes straight to `fruitfinder`. The executable is
+`build\vs\RelWithDebInfo\fruitfinder.exe` (`Debug\` for `vs-debug`). `tools\run.ps1`
+is the same script, for shells whose execution policy allows it. Press Esc or `q` in the
+viewer to stop.
+
 ## Build — Windows
 
 Requires Visual Studio 2022 or 2026 with the **Desktop development with C++** workload
 (includes MSVC, CMake, Ninja and vcpkg).
 
-Open a **Developer PowerShell for VS** (Start menu), which puts `cmake`, `ninja`, `cl` and
+**With a standalone CMake** (any terminal; CMake ≥ 4.2 for Visual Studio 2026): set
+`VCPKG_ROOT` to a vcpkg checkout or to Visual Studio's own, then use the `vs` presets:
+
+```powershell
+$env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Professional\VC\vcpkg"
+cmake --preset vs
+cmake --build --preset vs-release
+ctest --preset vs-release
+```
+
+**With Ninja** (faster incremental builds): open a **Developer PowerShell for VS** (Start menu), which puts `cmake`, `ninja`, `cl` and
 the bundled `vcpkg` on the PATH and sets `VCPKG_ROOT`. Then, from the repo root:
 
 ```powershell

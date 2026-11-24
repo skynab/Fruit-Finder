@@ -39,6 +39,17 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     },
 
+    {
+      "name": "vs",
+      "displayName": "Windows, Visual Studio generator (plain CMake, no developer shell)",
+      "description": "No generator named, so CMake uses the newest installed Visual Studio and finds MSVC itself. Multi-config: pick Debug/RelWithDebInfo at build time.",
+      "binaryDir": "${sourceDir}/build/vs",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "architecture": { "value": "x64", "strategy": "set" },
+      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+
     { "name": "msvc-debug",    "displayName": "Windows MSVC x64 Debug",   "inherits": "windows-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
     { "name": "msvc-release",  "displayName": "Windows MSVC x64 Release", "inherits": "windows-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } },
     { "name": "linux-debug",   "displayName": "Linux Debug",              "inherits": "linux-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
@@ -47,6 +58,8 @@
     { "name": "macos-release", "displayName": "macOS Release",            "inherits": "macos-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } }
   ],
   "buildPresets": [
+    { "name": "vs-release",    "configurePreset": "vs", "configuration": "RelWithDebInfo" },
+    { "name": "vs-debug",      "configurePreset": "vs", "configuration": "Debug" },
     { "name": "msvc-debug",    "configurePreset": "msvc-debug" },
     { "name": "msvc-release",  "configurePreset": "msvc-release" },
     { "name": "linux-debug",   "configurePreset": "linux-debug" },
@@ -55,6 +68,8 @@
     { "name": "macos-release", "configurePreset": "macos-release" }
   ],
   "testPresets": [
+    { "name": "vs-release",    "configurePreset": "vs", "configuration": "RelWithDebInfo", "output": { "outputOnFailure": true } },
+    { "name": "vs-debug",      "configurePreset": "vs", "configuration": "Debug",          "output": { "outputOnFailure": true } },
     { "name": "msvc-debug",    "configurePreset": "msvc-debug",    "output": { "outputOnFailure": true } },
     { "name": "msvc-release",  "configurePreset": "msvc-release",  "output": { "outputOnFailure": true } },
     { "name": "linux-debug",   "configurePreset": "linux-debug",   "output": { "outputOnFailure": true } },
