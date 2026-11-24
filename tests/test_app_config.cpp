@@ -23,6 +23,8 @@ TEST(AppConfig, ShippedDefaultMatchesBuiltInDefaults) {
     EXPECT_EQ(loaded.detector, def.detector);
     EXPECT_EQ(loaded.catalog, def.catalog);
     EXPECT_EQ(loaded.eval, def.eval);
+    EXPECT_EQ(loaded.track, def.track);
+    EXPECT_EQ(loaded.appearance, def.appearance);
     EXPECT_EQ(loaded.mono, def.mono);
     EXPECT_EQ(loaded.record, def.record);
     EXPECT_EQ(loaded.record_dir, def.record_dir);
@@ -33,13 +35,14 @@ TEST(AppConfig, ShippedDefaultMatchesBuiltInDefaults) {
 TEST(AppConfig, OnlyOverridesKeysPresent) {
     test::TempDir tmp;
     const auto path = tmp.path() / "cfg.yaml";
-    std::ofstream(path) << "%YAML:1.0\n---\nsource: \"synthetic\"\nspeed: 0\nmono: 1\n";
+    std::ofstream(path) << "%YAML:1.0\n---\nsource: \"synthetic\"\nspeed: 0\nmono: 1\nappearance: 0\n";
     AppConfig cfg;
     cfg.frames = 42;
     ASSERT_TRUE(loadAppConfig(path, cfg));
     EXPECT_EQ(cfg.source, "synthetic");
     EXPECT_DOUBLE_EQ(cfg.speed, 0.0);
     EXPECT_TRUE(cfg.mono);
+    EXPECT_FALSE(cfg.appearance);
     EXPECT_EQ(cfg.frames, 42);  // untouched
 }
 

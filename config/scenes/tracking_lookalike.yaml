@@ -1,0 +1,59 @@
+%YAML:1.0
+---
+# Tracking test: pairs of fruit of the SAME class but different colour (red and green
+# apples, purple and green grapes, yellow and green pears) crossing paths again and again,
+# one passing in front of the other. Position and class alone can't tell which is which
+# after they overlap; the tracker's appearance (colour) cue can. Use the oracle detector,
+# since the classical one has no rules for green apples:
+#   fruitfinder --source=synthetic:config/scenes/tracking_lookalike.yaml --detector=oracle --oracle_noise=1.5 --track --eval
+#   ... --appearance=0   to compare without the colour cue
+
+width: 960
+height: 540
+fps: 30
+duration_s: 20
+background: [70, 80, 75]
+background_texture: 0.3
+noise_sigma: 2.0
+seed: 31
+
+objects:
+  # Apples crossing head-on along almost the same line
+  - label: apple
+    size: [62, 60]
+    color: [40, 40, 190]
+    position: [150, 150]
+    velocity: [170, 12]
+  - label: apple
+    size: [62, 60]
+    color: [60, 190, 120]
+    position: [810, 165]
+    velocity: [-170, -12]
+
+  # Grape bunches crossing at an angle
+  - label: grape
+    shape: cluster
+    size: [80, 100]
+    color: [110, 40, 100]
+    cluster_count: 16
+    position: [200, 420]
+    velocity: [130, -40]
+  - label: grape
+    shape: cluster
+    size: [80, 100]
+    color: [70, 180, 130]
+    cluster_count: 16
+    position: [760, 300]
+    velocity: [-130, 40]
+
+  # Pears crossing vertically / diagonally
+  - label: pear
+    size: [56, 72]
+    color: [40, 200, 230]
+    position: [480, 80]
+    velocity: [20, 150]
+  - label: pear
+    size: [56, 72]
+    color: [50, 170, 110]
+    position: [520, 460]
+    velocity: [-20, -150]

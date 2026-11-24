@@ -12,6 +12,7 @@
 
 #include "fruitfinder/core/frame.hpp"
 #include "fruitfinder/detection/detection.hpp"
+#include "fruitfinder/tracking/appearance.hpp"
 #include "fruitfinder/tracking/kalman.hpp"
 #include "fruitfinder/tracking/refine.hpp"
 
@@ -70,6 +71,7 @@ struct TrackerConfig {
                                       ///< many (evenly spaced) recent frames, bounding the cost
     RefineConfig refine;
     BoxKalmanParams kalman;
+    AppearanceConfig appearance;      ///< colour cue; needs update(dets, frame) in sync mode
 };
 
 enum class TrackState { Tentative, Confirmed, Lost };
@@ -96,6 +98,8 @@ struct Track {
     BoxKalman kalman;
     Template appearance;                   ///< live template, refreshed every frame
     Template anchor;                       ///< template from the last detection (no drift)
+    Signature look;                        ///< colour histogram from clean detections
+    int look_updates = 0;                  ///< detections blended into `look`
 
     [[nodiscard]] cv::Point2f center() const {
         return {box.x + box.width / 2.f, box.y + box.height / 2.f};
@@ -119,6 +123,11 @@ public:
     /// Synchronous mode: advance all tracks to @p t_ns and fold in detections from that time.
     /// A timestamp earlier than the previous one (e.g. replay restarted) resets the tracker.
     const std::vector<Track>& update(const std::vector<Detection>& detections, int64_t t_ns);
+
+    /// Same, with the frame the detections came from, which enables the appearance cue
+    /// (TrackerConfig::appearance).
+    const std::vector<Track>& update(const std::vector<Detection>& detections,
+                                     const Frame& frame);
 
     /// High-rate mode: advance to @p frame's time and refine every track in it.
     const std::vector<Track>& step(const Frame& frame);
@@ -159,7 +168,17 @@ private:
     using ApplyFn = std::function<void(Track&, const Detection&)>;
 
     [[nodiscard]] double gatedCost(const Track& t, const Detection& d, const cv::Rect2f& ref,
-                                   bool use_mahalanobis, int64_t t_ns) const;
+                                   bool use_mahalanobis, int64_t t_ns,
+                                   const Signature* det_look) const;
+    const std::vector<Track>& updateImpl(const std::vector<Detection>& dets, int64_t t_ns,
+                                         const cv::Mat* image);
+    /// Appearance of every detection (empty when the cue is off or there is no image;
+    /// invalid for detections overlapping another one).
+    [[nodiscard]] std::vector<Signature> looksOf(const std::vector<Detection>& dets,
+                                                 const cv::Mat* image) const;
+    /// Fold detection @p d's appearance into @p t, unless it is mixed with something else.
+    void noteLook(Track& t, const Detection& d, const std::vector<Detection>& dets,
+                  const std::vector<Signature>& looks, bool partly_hidden) const;
     /// Whether @p t's class is settled (see TrackerConfig::class_lock_hits).
     [[nodiscard]] bool classLocked(const Track& t) const;
     /// Box of detection @p d (an element of @p dets) to apply to a track predicted at @p ref:

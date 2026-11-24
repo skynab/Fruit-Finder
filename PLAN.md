@@ -378,8 +378,23 @@ track CSV has the same information), real-fruit webcam check. Findings:
   0.73 → 0.84; crossing 0.92 → 0.95 / 0.69 → 0.80; fruit_mix 0.58 → 0.79 /
   0.45 → 0.67; thrown 240 fps unchanged / 0.74 → 0.84. MOTA within ±0.02 except
   occlusion and crowd async, which improved.
-- Still open: no appearance cue, so two same-class fruit can still swap when they
-  cross closely; re-identification relies on class + position only.
+- Appearance cue (done, `--appearance`, on by default): per-fruit colour histogram
+  (8 hue x 2 saturation bins + grey + 8 brightness; brightness only on grayscale) of the
+  central 60 % of the box, sampled on at most 20x20 pixels: ~11 µs per colour detection,
+  ~1.5 µs grey. Added to the matching cost (0.5 x Hellinger distance); a settled track
+  (5 clean detections) or one lost > 0.3 s never takes a detection more than 0.4 away.
+  Detections overlapping another detection get no signature (their box mixes two fruit).
+  In `--async` mode on colour frames, template matches whose colours differ are rejected
+  (not on grayscale: brightness histograms vary too much frame to frame; that check cost
+  the 500 fps mono scene 12 % of its template matches). New scene `tracking_lookalike`
+  (red/green apples, purple/green grapes, yellow/green pears crossing), oracle detector,
+  IDF1 off → on: clean sync 0.998 = 0.998, async 0.924 → 0.898; 4 px noise + 20 %
+  misses sync 0.868 → 0.885, async 0.916 → 0.976; 6 px + 35 % misses sync 0.707 →
+  0.742, async 0.852 → 0.943. Classical scenes, async: crossing 0.80 → 0.89, occlusion
+  0.85 → 0.95, crowd 0.84 → 0.86; sync within ±0.015 (fruit_mix 0.790 → 0.778). 500 fps
+  mono: identical.
+- Still open: identical-looking same-class fruit (the synthetic scenes' twin apples)
+  can still swap when they cross closely; telling those apart needs motion cues.
 - Synthetic data: shaded/textured rendering made the COCO YOLOX-S find synthetic
   bananas (recall 0.89) and oranges (0.67), so synthetic scenes now exercise the DNN
   path too. `tools/make_synthetic_data.cmake` renders all scenes to recordings + ground

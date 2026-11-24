@@ -156,6 +156,17 @@ full size and true centre instead of shrinking to its visible part. Once the det
 has been consistent about a fruit's class, detections of another class are never
 assigned to it, so two fruit passing behind the same occluder do not swap ids.
 
+The tracker also compares how fruit look (`--appearance`, on by default): a small colour
+histogram of each fruit (brightness only on grayscale frames) is added to the matching
+cost, and once a track has seen its fruit cleanly a few times it never takes a detection
+that looks clearly different. That keeps a red and a green apple apart when they cross,
+when one of them is missed for a frame, or when one reappears. In `--async` mode on
+colour frames it also rejects per-frame template matches that slid onto a different-
+coloured fruit. It costs ~10 µs per detection (colour) or ~1.5 µs (grayscale), plus
+~10 µs per track per frame in `--async` mode on colour frames; `--appearance=0` (or
+`appearance: 0` in the config file) turns it off. Fruit that really change colour from
+one side to the other may lose their id when they turn; turn it off if that happens.
+
 ```powershell
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/tracking_crossing.yaml --detector=classical --track
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=oracle --oracle_noise=1 --track --eval --headless --speed=0 --frames=1000
@@ -265,6 +276,7 @@ tracking (live sources drop frames if tracking falls behind; files are lossless)
 | Option | Meaning |
 |---|---|
 | `--async` | threaded pipeline (needs a detector) |
+| `--appearance=0\|1` | tracker colour cue, on by default (see *Tracking*) |
 | `--detect_hz=N` | cap the detector rate |
 | `--preload=N` | read N frames into memory first, so the renderer/disk is not what's measured |
 | `--oracle_latency=MS` | make the oracle detector take this long (emulates a real network) |
@@ -329,6 +341,7 @@ textured background (`shaded: 0` gives the old flat look).
 | [tracking_crossing](config/scenes/tracking_crossing.yaml) | same-class fruit crossing paths |
 | [tracking_occlusion](config/scenes/tracking_occlusion.yaml) | fruit passing behind a watermelon |
 | [tracking_crowd](config/scenes/tracking_crowd.yaml) | 20 fruit at 60 fps |
+| [tracking_lookalike](config/scenes/tracking_lookalike.yaml) | same-class fruit in different colours crossing (use `--detector=oracle`) |
 | [tracking_thrown_240](config/scenes/tracking_thrown_240.yaml) | juggled fruit at 240 fps with motion blur |
 | [highspeed_mono](config/scenes/highspeed_mono.yaml) | thrown fruit, 1280×1024 grayscale at 500 fps (OptiTrack-like) |
 

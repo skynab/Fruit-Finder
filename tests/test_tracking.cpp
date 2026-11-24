@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <set>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "fruitfinder/core/clock.hpp"
 #include "fruitfinder/detection/eval.hpp"
@@ -48,7 +50,7 @@ TrackingSummary runPipeline(SyntheticSource& src, IDetector& detector, int frame
     TrackingEvaluator eval;
     Frame f;
     for (int i = 0; i < frames && src.read(f); ++i) {
-        tracker.update(detector.detect(f), f.t_ns);
+        tracker.update(detector.detect(f), f);
         const auto truth = trackingTruthFromSynthetic(src.groundTruth(), f.image.size());
         std::vector<TrackOutput> out;
         for (const Track* t : tracker.activeTracks()) {
@@ -373,6 +375,30 @@ TEST(TrackerScenes, OcclusionKeepsIdentities) {
     EXPECT_EQ(s.id_switches, 0);
 }
 
+TEST(TrackerScenes, AppearanceTellsLookalikesApart) {
+    // Same-class fruit in different colours crossing, with a noisy detector that misses
+    // a third of the fruit: colour keeps identities that position and class lose.
+    const auto scene = loadScene(kSourceDir / "config" / "scenes" / "tracking_lookalike.yaml");
+    ASSERT_TRUE(scene);
+    const auto run = [&](bool appearance) {
+        SynthScene sc = *scene;
+        sc.noise_sigma = 0.0;  // the oracle ignores pixels, but colours are still rendered
+        SyntheticSource src(sc);
+        EXPECT_TRUE(src.open());
+        OracleDetector::Options o;
+        o.position_noise_px = 6.0f;
+        o.miss_rate = 0.35f;
+        OracleDetector detector(src, o);
+        TrackerConfig cfg;
+        cfg.appearance.enabled = appearance;
+        return runPipeline(src, detector, 600, cfg);
+    };
+    const auto off = run(false);
+    const auto on = run(true);
+    EXPECT_GT(on.idf1, off.idf1 + 0.02) << "off " << off.idf1 << ", on " << on.idf1;
+    EXPECT_GT(on.idf1, 0.72);
+}
+
 TEST(TrackerScenes, HighSpeedThrownFruitAt500Fps) {
     const auto scene = loadScene(kSourceDir / "config" / "scenes" / "highspeed_mono.yaml");
     ASSERT_TRUE(scene);
@@ -450,4 +476,111 @@ TEST(OracleDetector, PerfectByDefaultAndSeededNoise) {
     EXPECT_EQ(a.size(), 2u);  // all real objects missed, two false positives
     ASSERT_EQ(a.size(), b.size());
     EXPECT_EQ(a[0].box, b[0].box);  // same frame -> same noise
+}
+
+// ---------------------------------------------------------------- appearance
+
+TEST(Appearance, SameFruitIsCloseDifferentColourIsFar) {
+    const auto scene = loadScene(kSourceDir / "config" / "scenes" / "tracking_lookalike.yaml");
+    ASSERT_TRUE(scene);
+    SyntheticSource src(*scene);
+    ASSERT_TRUE(src.open());
+    AppearanceConfig cfg;
+    Frame f0, f1;
+    ASSERT_TRUE(src.read(f0));
+    const auto gt0 = src.groundTruth();
+    for (int i = 0; i < 15; ++i) {
+        ASSERT_TRUE(src.read(f1));  // half a second later: moved, shaded differently
+    }
+    const auto gt1 = src.groundTruth();
+    for (size_t pair = 0; pair < 3; ++pair) {
+        const size_t a = 2 * pair, b = 2 * pair + 1;
+        const Signature sa0 = computeSignature(f0.image, gt0[a].box, cfg);
+        const Signature sa1 = computeSignature(f1.image, gt1[a].box, cfg);
+        const Signature sb1 = computeSignature(f1.image, gt1[b].box, cfg);
+        ASSERT_TRUE(sa0.valid && sa1.valid && sb1.valid);
+        const float same = signatureDistance(sa0, sa1);
+        const float other = signatureDistance(sa1, sb1);
+        std::printf("%s: same %.3f, other colour %.3f\n", gt0[a].label.c_str(), same, other);
+        EXPECT_LT(same, 0.25f) << gt0[a].label;
+        EXPECT_GT(other, cfg.max_distance) << gt0[a].label;
+    }
+}
+
+TEST(Appearance, GreyFramesUseBrightness) {
+    cv::Mat img(100, 200, CV_8UC1, cv::Scalar(30));
+    img(cv::Rect(110, 10, 80, 80)).setTo(200);
+    AppearanceConfig cfg;
+    const Signature dark = computeSignature(img, {10, 10, 80, 80}, cfg);
+    const Signature bright = computeSignature(img, {110, 10, 80, 80}, cfg);
+    ASSERT_TRUE(dark.valid && bright.valid);
+    EXPECT_FALSE(dark.colour);
+    EXPECT_NEAR(signatureDistance(dark, dark), 0.f, 1e-4);
+    EXPECT_GT(signatureDistance(dark, bright), 0.9f);
+    cv::Mat bgr;
+    cv::cvtColor(img, bgr, cv::COLOR_GRAY2BGR);
+    // Colour and grey signatures are not compared.
+    EXPECT_LT(signatureDistance(dark, computeSignature(bgr, {10, 10, 80, 80}, cfg)), 0.f);
+    // Mostly off-image: no signature.
+    EXPECT_FALSE(computeSignature(img, {-70, 10, 80, 80}, cfg).valid);
+}
+
+namespace {
+/// Frame with a filled disc per (centre, BGR colour) on a grey background.
+Frame discFrame(int64_t t_ns, const std::vector<std::pair<cv::Point, cv::Scalar>>& discs) {
+    Frame f;
+    f.t_ns = t_ns;
+    f.image = cv::Mat(300, 400, CV_8UC3, cv::Scalar(80, 80, 80));
+    for (const auto& [c, colour] : discs) {
+        cv::circle(f.image, c, 20, colour, cv::FILLED);
+    }
+    return f;
+}
+
+/// A red apple sits still and is detected, then vanishes; a green apple shows up exactly
+/// where it was. Returns whether the green one got the red one's id.
+bool greenTakesRedsId(bool appearance) {
+    TrackerConfig cfg;
+    cfg.appearance.enabled = appearance;
+    Tracker tr(cfg);
+    const cv::Scalar red(40, 40, 200), green(60, 190, 80);
+    const int64_t dt = secondsToNs(1.0 / 30.0);
+    int64_t t = 0;
+    for (int i = 0; i < 10; ++i, t += dt) {
+        tr.update({det(200, 150, 40, 40)}, discFrame(t, {{{200, 150}, red}}));
+    }
+    const uint32_t red_id = tr.activeTracks().at(0)->id;
+    t += 2 * dt;  // red gone for a moment (hidden), then green appears in its place
+    for (int i = 0; i < 4; ++i, t += dt) {
+        tr.update({det(200, 150, 40, 40)}, discFrame(t, {{{200, 150}, green}}));
+    }
+    for (const Track* a : tr.activeTracks()) {
+        if (a->id == red_id) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
+TEST(Tracker, AppearanceKeepsDifferentLookingFruitApart) {
+    EXPECT_FALSE(greenTakesRedsId(/*appearance=*/true));
+    // Without the cue, position and class are all the tracker has: same place, same class.
+    EXPECT_TRUE(greenTakesRedsId(/*appearance=*/false));
+}
+
+TEST(Tracker, AppearanceFollowsTheSameFruit) {
+    // The same red apple, moving: every detection matches and the look settles.
+    Tracker tr;
+    const int64_t dt = secondsToNs(1.0 / 30.0);
+    int64_t t = 0;
+    for (int i = 0; i < 20; ++i, t += dt) {
+        const int x = 100 + 5 * i;
+        tr.update({det(static_cast<float>(x), 150, 40, 40)},
+                  discFrame(t, {{{x, 150}, cv::Scalar(40, 40, 200)}}));
+    }
+    ASSERT_EQ(tr.activeTracks().size(), 1u);
+    EXPECT_EQ(tr.activeTracks()[0]->hits, 20);
+    EXPECT_GE(tr.activeTracks()[0]->look_updates, 20);
+    EXPECT_TRUE(tr.activeTracks()[0]->look.colour);
 }

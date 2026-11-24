@@ -27,6 +27,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     pc.playback_speed = cfg.speed;
     pc.drop_when_full = source.isLive();  // files: lossless, so results are reproducible
     pc.max_detect_hz = cfg.detect_hz;
+    pc.tracker.appearance.enabled = cfg.appearance;
     pc.max_frames = cfg.frames;
 
     Pipeline pipeline(source, &detector, pc);

@@ -48,7 +48,7 @@ std::vector<const Track*> Tracker::activeTracks() const {
 }
 
 double Tracker::gatedCost(const Track& t, const Detection& d, const cv::Rect2f& ref,
-                          bool use_mahalanobis, int64_t t_ns) const {
+                          bool use_mahalanobis, int64_t t_ns, const Signature* det_look) const {
     const bool class_mismatch =
         d.cls != t.cls && d.cls != FruitClass::Unknown && t.cls != FruitClass::Unknown;
     // Lost for a while: the Kalman uncertainty (tuned for abrupt bounces) has grown so much
@@ -103,7 +103,55 @@ double Tracker::gatedCost(const Track& t, const Detection& d, const cv::Rect2f& 
         }
         cost += cfg_.class_mismatch_cost;
     }
+    if (det_look != nullptr && cfg_.appearance.enabled) {
+        const float a = signatureDistance(t.look, *det_look);  // < 0: not comparable
+        if (a >= 0.f) {
+            const bool settled = t.look_updates >= cfg_.appearance.settle_detections;
+            if ((long_lost || settled) && a > cfg_.appearance.max_distance) {
+                // Clearly another fruit, even of the same class: e.g. when two cross and
+                // this one's own detection was missed, or a fruit reappears.
+                return kForbiddenCost;
+            }
+            cost += cfg_.appearance.weight * a;
+        }
+    }
     return cost;
+}
+
+std::vector<Signature> Tracker::looksOf(const std::vector<Detection>& dets,
+                                        const cv::Mat* image) const {
+    std::vector<Signature> out;
+    if (!cfg_.appearance.enabled || image == nullptr || image->empty()) {
+        return out;
+    }
+    out.resize(dets.size());
+    for (size_t i = 0; i < dets.size(); ++i) {
+        // A box overlapping another detection mixes the colours of two fruit (the visible
+        // part of a fruit behind another can be mostly the one in front): no signature,
+        // so it is neither compared nor learned from.
+        const cv::Rect2f& b = dets[i].box;
+        bool mixed = false;
+        for (size_t j = 0; j < dets.size() && !mixed; ++j) {
+            mixed = j != i && (dets[j].box & b).area() > 0.1f * b.area();
+        }
+        if (!mixed) {
+            out[i] = computeSignature(*image, b, cfg_.appearance);
+        }
+    }
+    return out;
+}
+
+void Tracker::noteLook(Track& t, const Detection& d, const std::vector<Detection>& dets,
+                       const std::vector<Signature>& looks, bool partly_hidden) const {
+    if (looks.empty() || partly_hidden) {
+        return;
+    }
+    const size_t i = static_cast<size_t>(&d - dets.data());
+    if (i >= looks.size() || !looks[i].valid) {
+        return;  // none, or mixed with another fruit (see looksOf)
+    }
+    blendSignature(t.look, looks[i], cfg_.appearance.update_rate);
+    ++t.look_updates;
 }
 
 bool Tracker::classLocked(const Track& t) const {
@@ -240,6 +288,19 @@ void Tracker::associate(const std::vector<size_t>& track_idx, const std::vector<
 // ============================================================================ synchronous
 
 const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, int64_t t_ns) {
+    return updateImpl(dets, t_ns, nullptr);
+}
+
+const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, const Frame& frame) {
+    return updateImpl(dets, frame.t_ns, &frame.image);
+}
+
+const std::vector<Track>& Tracker::updateImpl(const std::vector<Detection>& dets, int64_t t_ns,
+                                              const cv::Mat* image) {
+    const std::vector<Signature> looks = looksOf(dets, image);
+    const auto lookOf = [&](const Detection& d) -> const Signature* {
+        return looks.empty() ? nullptr : &looks[static_cast<size_t>(&d - dets.data())];
+    };
     if (started_ && t_ns < last_t_ns_) {
         reset();
     }
@@ -286,10 +347,12 @@ const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, in
     const auto established = [](const Track& t) { return t.state != TrackState::Tentative; };
     const auto tentative = [](const Track& t) { return t.state == TrackState::Tentative; };
     const CostFn cost = [&](const Track& t, const Detection& d) {
-        return gatedCost(t, d, t.kalman.box(), /*use_mahalanobis=*/true, t_ns);
+        return gatedCost(t, d, t.kalman.box(), /*use_mahalanobis=*/true, t_ns, lookOf(d));
     };
     const ApplyFn apply = [&](Track& t, const Detection& d) {
-        t.kalman.update(visibleToFull(d, t.kalman.box(), dets));
+        const cv::Rect2f full = visibleToFull(d, t.kalman.box(), dets);
+        noteLook(t, d, dets, looks, full != d.box);
+        t.kalman.update(full);
         t.box = t.kalman.box();
         t.velocity = t.kalman.velocity();
         t.last_seen_ns = t_ns;
@@ -321,6 +384,7 @@ const std::vector<Track>& Tracker::update(const std::vector<Detection>& dets, in
     for (size_t i : high) {
         if (!used[i] && dets[i].score >= cfg_.new_track_score) {
             tracks_.push_back(makeTrack(dets[i], t_ns, cfg_.confirm_hits));
+            noteLook(tracks_.back(), dets[i], dets, looks, false);
         }
     }
     return tracks_;
@@ -340,8 +404,22 @@ bool Tracker::refineOn(Track& t, const Frame& frame) {
         ++refine_attempts_;
         const int radius =
             rc.min_radius_px + static_cast<int>(std::ceil(3.0 * t.kalman.positionStd()));
-        const TemplateMatch m = findTemplate(frame.image, t.appearance, t.kalman.center(), radius, rc);
+        TemplateMatch m = findTemplate(frame.image, t.appearance, t.kalman.center(), radius, rc);
         t.match_score = m.score;
+        if (m.found && cfg_.appearance.check_template_matches && t.look.colour &&
+            t.look_updates >= cfg_.appearance.settle_detections) {
+            // The grayscale template can slide onto another fruit while two cross; a match
+            // whose colours clearly differ from this fruit's is not it. (Colour frames only:
+            // a brightness histogram changes too much with shading, spin and blur to veto
+            // single frames.)
+            const cv::Size2f sz = t.kalman.box().size();
+            const Signature here = computeSignature(
+                frame.image, {m.center.x - sz.width / 2.f, m.center.y - sz.height / 2.f, sz.width, sz.height},
+                cfg_.appearance);
+            if (signatureDistance(t.look, here) > cfg_.appearance.max_distance) {
+                m.found = false;
+            }
+        }
         if (m.found) {
             found = true;
             cv::Point2f center = m.center;
@@ -476,6 +554,10 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
                               const std::vector<const Frame*>& newer_frames) {
     const int64_t t_k = det_frame.t_ns;
     const Frame& latest = newer_frames.empty() ? det_frame : *newer_frames.back();
+    const std::vector<Signature> looks = looksOf(dets, &det_frame.image);
+    const auto lookOf = [&](const Detection& d) -> const Signature* {
+        return looks.empty() ? nullptr : &looks[static_cast<size_t>(&d - dets.data())];
+    };
     if (last_merge_t_ns_ >= 0 && t_k > last_merge_t_ns_) {
         const double dt = nsToSeconds(t_k - last_merge_t_ns_);
         det_period_s_ = det_period_s_ == 0.0 ? dt : 0.8 * det_period_s_ + 0.2 * dt;
@@ -522,7 +604,7 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
     };
     const auto indexOf = [&](const Track& t) { return static_cast<size_t>(&t - tracks_.data()); };
     const CostFn cost = [&](const Track& t, const Detection& d) {
-        return gatedCost(t, d, *ref[indexOf(t)], /*use_mahalanobis=*/false, t_k);
+        return gatedCost(t, d, *ref[indexOf(t)], /*use_mahalanobis=*/false, t_k, lookOf(d));
     };
     const ApplyFn apply = [&](Track& t, const Detection& d) {
         // Carry the detection forward by how far the track has moved since t_k.
@@ -572,6 +654,7 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
             t.appearance.patch = t.appearance.patch.clone();  // live copy diverges from anchor
             t.appearance.patch8 = t.appearance.patch8.clone();
         }
+        noteLook(t, d, dets, looks, partly_hidden);
         noteDetection(t, d, t_k, cfg_.confirm_detections);
     };
     const auto established = [](const Track& t) { return t.state != TrackState::Tentative; };
@@ -581,16 +664,26 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
     associate(pick(established), low, dets, matched, used, cost, apply);
     associate(pick(tentative), unused(high), dets, matched, used, cost, apply);
 
-    // A confirmed track that got no detection while one of another class sits right on it
-    // has been following the wrong fruit (its template slid over while two fruit crossed):
-    // stop reporting it, and let a detection of its own class bring it back.
+    // A confirmed track that got no detection while one of another class, or one that
+    // clearly looks different, sits right on it has been following the wrong fruit (its
+    // template slid over while two fruit crossed): stop reporting it, and let a detection
+    // of its own fruit bring it back.
     for (size_t i = 0; i < matched.size(); ++i) {
         Track& t = tracks_[i];
-        if (matched[i] || t.state != TrackState::Confirmed || !ref[i] || !classLocked(t)) {
+        if (matched[i] || t.state != TrackState::Confirmed || !ref[i]) {
             continue;
         }
+        const bool locked = classLocked(t);
+        const bool look_settled = t.look_updates >= cfg_.appearance.settle_detections;
         for (const Detection& d : dets) {
-            if (d.cls != t.cls && d.cls != FruitClass::Unknown && iou(*ref[i], d.box) >= 0.5f) {
+            if (iou(*ref[i], d.box) < 0.5f) {
+                continue;
+            }
+            const bool other_class = locked && d.cls != t.cls && d.cls != FruitClass::Unknown;
+            const Signature* dl = lookOf(d);
+            const bool other_look = look_settled && dl != nullptr &&
+                                    signatureDistance(t.look, *dl) > cfg_.appearance.max_distance;
+            if (other_class || other_look) {
                 t.state = TrackState::Lost;
                 break;
             }
@@ -605,6 +698,7 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
             continue;
         }
         Track t = makeTrack(dets[i], t_k, cfg_.confirm_detections);
+        noteLook(t, dets[i], dets, looks, false);
         t.appearance = makeTemplate(det_frame.image, dets[i].box, cfg_.refine);
         t.anchor = t.appearance;
         t.appearance.patch = t.appearance.patch.clone();

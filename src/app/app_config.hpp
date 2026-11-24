@@ -41,6 +41,7 @@ struct AppConfig {
 
     // Tracking
     bool track = false;            ///< run the multi-object tracker on the detections
+    bool appearance = true;        ///< tracker compares fruit colours (off: position + class only)
     std::string tracks_csv;        ///< write confirmed tracks per frame to this CSV
     std::string tracks_json;       ///< write confirmed tracks per frame as JSON Lines
     std::string udp;               ///< stream tracks to HOST:PORT over UDP

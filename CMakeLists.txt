@@ -119,6 +119,7 @@ target_link_libraries(fruitfinder_detection
 # Tracking (Kalman filter, assignment, multi-object tracker, metrics)
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_tracking
+    src/tracking/appearance.cpp
     src/tracking/assignment.cpp
     src/tracking/kalman.cpp
     src/tracking/refine.cpp

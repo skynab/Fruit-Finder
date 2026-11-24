@@ -66,6 +66,7 @@ constexpr const char* kKeys =
     "{oracle_miss    |  | --detector=oracle: probability of missing an object (0..1)}"
     "{oracle_fp      |  | --detector=oracle: false positives per frame}"
     "{track t        |  | track detections over time (needs a detector)}"
+    "{appearance     |  | tracker: compare fruit colours, 1 = on (default) or 0 = off}"
     "{tracks_csv     |  | write confirmed tracks per frame to this CSV}"
     "{tracks_json    |  | write confirmed tracks per frame to this file as JSON Lines}"
     "{udp            |  | stream tracks over UDP to HOST:PORT (e.g. 127.0.0.1:9870)}"
@@ -104,6 +105,10 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("oracle_miss")) c.oracle_miss = a.get<double>("oracle_miss");
     if (a.has("oracle_fp")) c.oracle_fp = a.get<double>("oracle_fp");
     if (a.has("track")) c.track = true;
+    if (a.has("appearance")) {
+        const std::string v = a.get<std::string>("appearance");
+        c.appearance = !(v == "0" || v == "false" || v == "off" || v == "no");
+    }
     if (a.has("tracks_csv")) c.tracks_csv = a.get<std::string>("tracks_csv");
     if (a.has("tracks_json")) c.tracks_json = a.get<std::string>("tracks_json");
     if (a.has("udp")) c.udp = a.get<std::string>("udp");
@@ -241,7 +246,9 @@ int main(int argc, char** argv) {
         logError("--track needs a detector (e.g. --detector=classical)");
         return 2;
     }
-    Tracker tracker;
+    TrackerConfig tracker_cfg;
+    tracker_cfg.appearance.enabled = cfg.appearance;
+    Tracker tracker(tracker_cfg);
     TrackingEvaluator track_eval;
     double track_ms = 0.0;
     std::unordered_map<uint32_t, std::deque<cv::Point2f>> trails;
@@ -461,7 +468,7 @@ int main(int argc, char** argv) {
             }
             if (cfg.track) {
                 const int64_t t0 = nowNs();
-                tracker.update(detections, frame.t_ns);
+                tracker.update(detections, frame);
                 const double ms = nsToSeconds(nowNs() - t0) * 1e3;
                 track_ms = track_ms == 0.0 ? ms : 0.9 * track_ms + 0.1 * ms;
 

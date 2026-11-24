@@ -56,6 +56,7 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "oracle_fp", cfg.oracle_fp);
         readInto(root, "oracle_latency_ms", cfg.oracle_latency_ms);
         readInto(root, "track", cfg.track);
+        readInto(root, "appearance", cfg.appearance);
         readInto(root, "async", cfg.async);
         readInto(root, "detect_hz", cfg.detect_hz);
         readInto(root, "preload", cfg.preload);

@@ -48,6 +48,11 @@ oracle_latency_ms: 0
 # Tracking
 # track: 1 = run the multi-object tracker on the detections
 track: 0
+# appearance: 1 = the tracker also compares fruit colours (brightness on grayscale), which
+# keeps same-class fruit that look different apart (a red and a green apple); 0 = position
+# and class only. Cost: ~10 us per detection (colour), ~1.5 us (grayscale); in --async mode
+# on colour frames also ~10 us per track per frame
+appearance: 1
 # tracks_csv: write confirmed tracks per frame to this CSV ("" = off)
 tracks_csv: ""
 # tracks_json: write confirmed tracks per frame as JSON Lines ("" = off)

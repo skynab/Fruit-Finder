@@ -84,6 +84,26 @@ void benchRefine() {
     }
 }
 
+void benchAppearance() {
+    std::printf("\nAppearance signature (colour histogram of the box centre)\n");
+    cv::Mat bgr(720, 1280, CV_8UC3);
+    cv::randu(bgr, cv::Scalar::all(0), cv::Scalar::all(255));
+    cv::Mat mono;
+    cv::cvtColor(bgr, mono, cv::COLOR_BGR2GRAY);
+    const AppearanceConfig cfg;
+    volatile float sink = 0.f;
+    for (int size : {20, 80, 300}) {
+        const cv::Rect2f box(400.f, 200.f, static_cast<float>(size), static_cast<float>(size));
+        const double c = timeIt(20000, [&](int) { sink = sink + computeSignature(bgr, box, cfg).h[3]; });
+        const double m = timeIt(20000, [&](int) { sink = sink + computeSignature(mono, box, cfg).h[20]; });
+        std::printf("  box %3d px: colour %.2f us, grey %.2f us\n", size, c * 1e6, m * 1e6);
+    }
+    const Signature a = computeSignature(bgr, {400, 200, 80, 80}, cfg);
+    const Signature b = computeSignature(bgr, {600, 200, 80, 80}, cfg);
+    const double d = timeIt(200000, [&](int) { sink = sink + signatureDistance(a, b); });
+    std::printf("  distance: %.3f us\n", d * 1e6);
+}
+
 void benchKalman() {
     BoxKalman kf(cv::Rect2f(100, 100, 40, 40), {});
     float x = 100.f;
@@ -141,7 +161,7 @@ void benchRing() {
 /// @p period frames merge oracle detections computed on the frame @p latency frames ago.
 /// Prints tracking metrics and per-fruit recall. Used to tune high-rate tracking.
 void benchHighRate(const std::string& scene_path, int frames, int latency, int period,
-                   float scale, int trace_object) {
+                   float scale, int trace_object, bool appearance) {
     auto scene = loadScene(scene_path);
     if (!scene) {
         return;
@@ -163,7 +183,9 @@ void benchHighRate(const std::string& scene_path, int frames, int latency, int p
     OracleDetector::Options oo;
     oo.position_noise_px = 0.5f;
     OracleDetector oracle(src, oo);
-    Tracker tracker;
+    TrackerConfig tracker_cfg;
+    tracker_cfg.appearance.enabled = appearance;
+    Tracker tracker(tracker_cfg);
     TrackingEvaluator eval;
     std::deque<Frame> recent;
     std::map<int, std::pair<int, int>> per_object;  // id -> (visible frames, tracked frames)
@@ -260,18 +282,20 @@ int main(int argc, char** argv) {
     std::printf("Fruit-Finder micro-benchmarks (OpenCV %s, %d threads)\n", CV_VERSION,
                 cv::getNumThreads());
     if (only.empty() || only == "refine") benchRefine();
+    if (only.empty() || only == "appearance") benchAppearance();
     if (only.empty() || only == "kalman") benchKalman();
     if (only.empty() || only == "assign") benchAssignment();
     if (only.empty() || only == "ring") benchRing();
     if (only == "highrate") {
-        // fruitfinder_bench highrate SCENE [frames] [latency] [period] [scale]
+        // fruitfinder_bench highrate SCENE [frames] [latency] [period] [scale] [trace] [appearance]
         const std::string scene = argc > 2 ? argv[2] : "config/scenes/highspeed_mono.yaml";
         const int frames = argc > 3 ? std::atoi(argv[3]) : 1000;
         const int latency = argc > 4 ? std::atoi(argv[4]) : 18;
         const int period = argc > 5 ? std::atoi(argv[5]) : 18;
         const float scale = argc > 6 ? static_cast<float>(std::atof(argv[6])) : 1.f;
         const int trace = argc > 7 ? std::atoi(argv[7]) : -1;  // object id to trace per frame
-        benchHighRate(scene, frames, latency, period, scale, trace);
+        const bool appearance = argc > 8 ? std::atoi(argv[8]) != 0 : true;
+        benchHighRate(scene, frames, latency, period, scale, trace, appearance);
     }
     return 0;
 }
