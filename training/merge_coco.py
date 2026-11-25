@@ -64,6 +64,8 @@ def merge(sources, out_dir, split, link):
             ext = os.path.splitext(img["file_name"])[1] or ".jpg"
             name = f"s{k}_{next_img:07d}{ext}"
             dst = os.path.join(img_out, name)
+            if os.path.lexists(dst):  # re-run into the same folder: replace the old file
+                os.remove(dst)
             if link:
                 try:
                     os.link(src, dst)
@@ -90,11 +92,12 @@ def merge(sources, out_dir, split, link):
 
 
 def parse_source(text):
-    ann, sep, imgs = text.rpartition(":")
-    # Allow Windows drive letters in the annotation path (C:\...).
-    if not sep or not ann or len(ann) == 1:
-        raise argparse.ArgumentTypeError(f"expected ANNOTATIONS.json:IMAGE_DIR, got {text!r}")
-    return ann, imgs
+    # Split at the colon that ends the .json path; both paths may hold Windows drive letters
+    # (C:\data\a.json:C:\data\images).
+    for i in range(len(text) - 1, 0, -1):
+        if text[i] == ":" and text[:i].lower().endswith(".json") and text[i + 1:]:
+            return text[:i], text[i + 1:]
+    raise argparse.ArgumentTypeError(f"expected ANNOTATIONS.json:IMAGE_DIR, got {text!r}")
 
 
 def main(argv=None):

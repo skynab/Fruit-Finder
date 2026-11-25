@@ -635,6 +635,13 @@ int main(int argc, char** argv) {
     source->close();
     viewer.reset();
 
+    if (frames_read == 0) {
+        logError(live ? "No frames received. If this is a camera: is another app using it? Is "
+                        "camera access allowed (Windows: Settings > Privacy & security > Camera; "
+                        "macOS: System Settings > Privacy & Security > Camera)?"
+                      : "No frames received: the source is empty.");
+        return 1;
+    }
     const double elapsed = nsToSeconds(nowNs() - first_wall_ns);
     logInfo(cv::format("Processed %lld frames in %.2f s (%.1f fps)", frames_read, elapsed,
                        elapsed > 0 ? static_cast<double>(frames_read) / elapsed : 0.0));

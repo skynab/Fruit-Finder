@@ -7,9 +7,36 @@ folder trains a **YOLOX** model (Apache-2.0) on all 10 Fruit-Finder classes, in 
 Everything here must stay permissively licensed (the product is commercial); see
 [../THIRD_PARTY.md](../THIRD_PARTY.md).
 
-**Status:** the data tools are tested. The training recipe itself (`exps/*.py`, the YOLOX
-commands below) has not been run yet; training needs a CUDA GPU in practice (CPU training
-of YOLOX-S would take days).
+**Status:** the data tools are tested, and `smoke_test.py` runs the whole chain (data →
+training steps → ONNX → `fruitfinder`) on a CPU. A full training run has not been done
+yet; in practice it needs an NVIDIA GPU (CPU training of YOLOX-S would take days).
+
+## 0. Set up and check the chain (any PC, ~15 minutes)
+
+Needs Python 3.10 or newer, git, and the C++ project built first (see the main README).
+
+```sh
+python training/setup_env.py              # CPU PyTorch; on a GPU machine: --torch=cu128
+training/.venv/Scripts/python training/smoke_test.py    # Windows
+training/.venv/bin/python training/smoke_test.py        # Linux / macOS
+```
+
+`setup_env.py` creates `training/.venv` with pinned versions of PyTorch,
+[requirements.txt](requirements.txt) and YOLOX (a pinned checkout in `training/.yolox`,
+put on the environment's path; nothing is compiled). Re-running it is safe.
+
+`smoke_test.py` generates 240 synthetic images, merges them with `merge_coco.py`, trains
+30 steps with YOLOX's model, data loader and loss, exports ONNX with `export_onnx.py`,
+and runs `fruitfinder --detector=dnn:... --eval` on it. About a minute on the dev PC
+(4 cores, no GPU). The model learns nothing in 30 steps (it detects nothing); the test
+proves that the data format, the experiment files, the class order and the ONNX format
+fit together. `--model s` checks the YOLOX-S files instead of YOLOX-Tiny. On a GPU machine
+add `--gpu` to use YOLOX's real trainer for one epoch instead (YOLOX's trainer only runs
+on CUDA; this mode has not been tried yet). Output goes to `data/smoke/`.
+
+On Windows, if long paths are off (the default) and the repository sits in a deep folder,
+PyTorch's install fails on a path over 260 characters; `setup_env.py` checks this first
+and says what to do (a shorter `--venv` folder, or enabling long paths).
 
 ## 1. Data
 
@@ -38,33 +65,38 @@ python training/merge_coco.py data/fruit_all \
 
 Validate on **real** images from the target setup, never only on synthetic ones.
 
-## 2. Train (needs PyTorch + YOLOX)
+## 2. Train (needs an NVIDIA GPU)
+
+With the environment from step 0 (`--torch=cu128` or the CUDA build matching your driver),
+from the YOLOX checkout:
 
 ```sh
-git clone https://github.com/Megvii-BaseDetection/YOLOX
-cd YOLOX
-pip install torch torchvision        # pick the CUDA build for your GPU, see pytorch.org
-pip install -v -e .
+cd training/.yolox
 # optional: start from the COCO-pretrained weights (Apache-2.0)
 curl -L -O https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.pth
 
 export FRUIT_DATA=/path/to/Fruit-Finder/data/fruit_all          # PowerShell: $env:FRUIT_DATA=...
-python tools/train.py -f /path/to/Fruit-Finder/training/exps/fruit_yolox_s.py -d 1 -b 16 --fp16 -c yolox_s.pth
+../.venv/bin/python tools/train.py -f ../exps/fruit_yolox_s.py -d 1 -b 16 --fp16 -c yolox_s.pth
 ```
+
+(On Windows the environment's Python is `..\.venv\Scripts\python`.)
 
 `fruit_yolox_tiny.py` is the faster 416×416 variant (≈ YOLOX-Nano speed class, better
 accuracy).
 
 ## 3. Export to ONNX and use it
 
+From the repository root:
+
 ```sh
-python tools/export_onnx.py -f /path/to/Fruit-Finder/training/exps/fruit_yolox_s.py \
-       -c YOLOX_outputs/fruit_yolox_s/best_ckpt.pth --output-name fruit_yolox_s.onnx
-cp fruit_yolox_s.onnx /path/to/Fruit-Finder/models/
+training/.venv/bin/python training/export_onnx.py --exp training/exps/fruit_yolox_s.py \
+    --ckpt training/.yolox/YOLOX_outputs/fruit_yolox_s/best_ckpt.pth --out models/fruit_yolox_s.onnx
 ```
 
-Keep the default export (no `--decode_in_inference`): Fruit-Finder decodes the raw grid
-outputs itself (`outputs_decoded: 0`). Then:
+Use this script, not YOLOX's `tools/export_onnx.py`: that one calls a PyTorch function
+that recent versions removed (and still reports success). Ours writes the same format:
+raw grid outputs that Fruit-Finder decodes itself (`outputs_decoded: 0`), one
+self-contained file, opset 11. Then:
 
 ```powershell
 .\build\msvc-release\fruitfinder.exe --detector=dnn:config/models/fruit_yolox_s.yaml --source=webcam:0

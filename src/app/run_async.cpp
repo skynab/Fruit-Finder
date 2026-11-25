@@ -153,6 +153,12 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     pipeline.wait();
     viewer.reset();
 
+    if (pipeline.stats().captured == 0) {
+        logError("No frames received. If this is a camera: is another app using it? Is camera "
+                 "access allowed (Windows: Settings > Privacy & security > Camera; macOS: "
+                 "System Settings > Privacy & Security > Camera)?");
+        return 1;
+    }
     logInfo(pipeline.stats().report());
     if (eval) {
         logInfo(det_eval.report());

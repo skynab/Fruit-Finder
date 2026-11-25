@@ -1,0 +1,16 @@
+# Training environment for Fruit-Finder's detector (YOLOX). Installed by setup_env.py,
+# which also installs PyTorch (torch, torchvision) from the right index for CPU or CUDA.
+# All permissively licensed (MIT / BSD / Apache-2.0): see ../THIRD_PARTY.md.
+# Versions tested together on Python 3.14 (Windows); newer ones usually work too.
+
+numpy==2.5.4
+opencv-python-headless==5.1.0.95
+loguru==0.8.0
+tqdm==4.70.1
+tabulate==0.10.0
+psutil==7.2.2
+thop==0.1.1.post2209072238
+tensorboard==2.21.0
+pycocotools==2.0.11
+onnx==1.23.2
+onnxscript==0.7.2

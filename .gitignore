@@ -20,3 +20,8 @@ snapshot_*.png
 
 # Generated synthetic datasets (tools/make_synthetic_data.cmake)
 data/
+
+# Training environment (training/setup_env.py)
+training/.venv/
+training/.yolox/
+__pycache__/

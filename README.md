@@ -27,10 +27,10 @@ reuse vcpkg's binary cache.
 
 ## Quick start — Windows
 
-Needs [CMake](https://cmake.org/download/) and a C++ compiler: Visual Studio 2022 or 2026,
-or the Visual Studio Build Tools, with the **Desktop development with C++** workload (it
-also supplies vcpkg). One command from any terminal builds everything and starts fruit
-tracking:
+Needs Visual Studio 2022 or 2026, or the Visual Studio Build Tools, with the **Desktop
+development with C++** workload (it supplies the compiler, CMake and vcpkg). A separate
+[CMake](https://cmake.org/download/) install on PATH is used if present, but is not
+needed. One command from any terminal builds everything and starts fruit tracking:
 
 ```powershell
 tools\run.cmd
@@ -54,10 +54,32 @@ tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Hea
 Options: `-Source`, `-Webcam`, `-Detector` (`classical`, `yolox-s`, `yolox-nano`, `oracle`,
 `none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
 (`vs-release`, `vs-debug`, or the Ninja presets `msvc-release`/`msvc-debug`), `-Rebuild`,
-`-NoBuild`; any other `--option` goes straight to `fruitfinder`. The executable is
-`build\vs\RelWithDebInfo\fruitfinder.exe` (`Debug\` for `vs-debug`). `tools\run.ps1`
-is the same script, for shells whose execution policy allows it. Press Esc or `q` in the
-viewer to stop.
+`-NoBuild`, `-Test` (run the unit tests instead); any other `--option` goes straight to
+`fruitfinder`. The executables are in `build\vs\RelWithDebInfo\` (`Debug\` for
+`vs-debug`); the examples further down use `build\msvc-release\`, so swap in that folder.
+`tools\run.ps1` is the same script, for shells whose execution policy allows it. Press
+Esc or `q` in the viewer to stop.
+
+### First checks
+
+After the first build, these confirm everything works (all were run on a fresh clone):
+
+```powershell
+tools\run.cmd -Test -NoBuild                                    # unit tests (one skips until the YOLOX models are downloaded)
+tools\run.cmd -NoBuild                                          # viewer: synthetic fruit, classical detector, tracker
+tools\run.cmd -NoBuild -Eval -Headless -Frames 300              # same, no window, prints detection and tracking scores
+tools\run.cmd -NoBuild -Detector yolox-s -Eval -Headless -Frames 60   # downloads the YOLOX models on first use
+tools\run.cmd -NoBuild -Headless -Frames 90 --record=recordings/check1
+tools\run.cmd -NoBuild -Source replay:recordings/check1 -Headless --tracks_csv=tracks.csv
+tools\run.cmd -NoBuild -Webcam                                  # your webcam, live
+```
+
+If the webcam opens but reports *No frames received*, another app may be using the
+camera, or camera access may be off (Settings → Privacy & security → Camera, including
+*Let desktop apps access your camera*).
+
+To set up training and check the whole training chain on your PC (no GPU needed for the
+check), see [training/README.md](training/README.md), step 0.
 
 ## Build — Windows
 
@@ -179,8 +201,9 @@ cluttered backgrounds, blur and noise; by default half the images are grayscale.
 ```
 
 `--preview=N` saves the first N images with their boxes drawn, to check labels by eye.
-About 30 images/s on the dev PC. Training, merging with real photos and ONNX export are
-described in [training/README.md](training/README.md).
+About 30 images/s on the dev PC. Setting up the training environment, a one-minute check
+of the whole chain (`training/smoke_test.py`), merging with real photos, training and ONNX
+export are described in [training/README.md](training/README.md).
 
 ### Tracking (`--track`)
 

@@ -430,7 +430,8 @@ track CSV has the same information), real-fruit webcam check. Findings:
 accuracy target (e.g. mAP@0.5 per class); grayscale model is evaluated separately; per-frame
 detector time is benchmarked on this machine.
 
-**Status: data tooling done; training not yet run.**
+**Status: data tooling and training environment done; the chain is checked end to end
+on a CPU (`training/smoke_test.py`); a real training run has not been done.**
 - `fruitfinder_dataset`: domain-randomised synthetic images in COCO 2017 layout (10
   classes, colour + grayscale mix, clutter, lighting/colour jitter, motion blur, overlap
   control so every visible fruit is labelled, `--preview` for label checks). ~30 img/s.
@@ -438,7 +439,12 @@ detector time is benchmarked on this machine.
   labels) onto the 10 classes. Tested on generated data.
 - `training/exps/fruit_yolox_{s,tiny}.py` + `config/models/fruit_yolox_{s,tiny}.yaml`:
   training recipe and matching runtime configs (class order checked by a unit test).
-  Not run: needs PyTorch and, in practice, a CUDA GPU.
+- `training/setup_env.py` + `requirements.txt`: pinned environment (PyTorch 2.15, YOLOX
+  at a pinned commit on the path, nothing compiled). `training/export_onnx.py` replaces
+  YOLOX's exporter, which calls a function removed from recent PyTorch.
+- `training/smoke_test.py`: synthetic data → merge → a few YOLOX training steps (CPU
+  loop; YOLOX's own trainer needs CUDA, `--gpu`) → ONNX → `fruitfinder --eval`. Passes
+  for both YOLOX-Tiny and YOLOX-S in about a minute on the dev PC.
 - Known gaps: synthetic pears are plain ellipses; no real images yet. Real, labelled
   grayscale frames from the target cameras will matter most.
 
@@ -715,6 +721,17 @@ Next, roughly in order (what each needs in brackets):
    - **Done when:** the build, the run checklist and the training smoke test all work by
      following the docs, on Windows and on at least one of Linux/macOS; then real training
      (step 4) only needs data and a GPU.
+   - **Status (Windows, dev PC):** fresh clone builds with `tools\run.cmd` alone (no
+     CMake on PATH needed); README *First checks* all pass (tests via the new `-Test`,
+     viewer, eval, YOLOX-S download, record/replay, tracks CSV); `setup_env.py` and the
+     smoke test pass. Fixed on the way: `merge_coco.py` broke on Windows drive letters
+     and on re-runs; YOLOX's exporter fails on current PyTorch (own `export_onnx.py`);
+     PyTorch's install needs a short folder when Windows long paths are off (checked by
+     `setup_env.py`); `fruitfinder` now exits with an error and a hint when a camera
+     delivers no frames. **Left:** your own pass through the docs; the webcam (the dev
+     PC's camera opens but delivers no frames, error 0xC00D3704: camera in use or
+     blocked); Linux/macOS runs of the docs and the smoke test; `--gpu` mode on a GPU
+     machine.
 2. Real-fruit check of detection + tracking in front of a webcam: first real-world
    numbers for the classical and COCO detectors and the tracker settings [webcam, fruit].
 3. Phase 6: compile and run the OptiTrack source against the Camera SDK; record real

@@ -49,6 +49,9 @@
 .PARAMETER NoBuild
     Skip the build step and run the existing executable.
 
+.PARAMETER Test
+    Build, then run the unit tests (ctest) instead of fruitfinder.
+
 .EXAMPLE
     .\tools\run.ps1
     Synthetic fruit crossing paths, classical detector, tracker, viewer.
@@ -59,6 +62,10 @@
 
 .EXAMPLE
     .\tools\run.ps1 -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
+
+.EXAMPLE
+    .\tools\run.ps1 -Test
+    Build and run the unit tests.
 
 .EXAMPLE
     .\tools\run.ps1 -Source video:clips/apples.mp4 --tracks_csv=tracks.csv --udp=127.0.0.1:9870
@@ -80,6 +87,7 @@ param(
     [string]$Preset = "vs-release",
     [switch]$Rebuild,
     [switch]$NoBuild,
+    [switch]$Test,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
 )
@@ -177,6 +185,13 @@ try {
         Invoke-Checked "Build" { cmake --build --preset $Preset }
     }
     if (-not (Test-Path $Exe)) { throw "$Exe not found. Run without -NoBuild first." }
+
+    if ($Test) {
+        if (-not (Get-Command ctest -ErrorAction SilentlyContinue)) { Initialize-Toolchain }
+        Write-Step "Running the unit tests (ctest --preset $Preset)"
+        & ctest --preset $Preset
+        exit $LASTEXITCODE
+    }
 
     # ---------------------------------------------------------------- detector
     $detArg = switch ($Detector) {
