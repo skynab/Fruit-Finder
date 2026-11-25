@@ -17,6 +17,9 @@ models/*.engine
 recordings/
 snapshot_*.png
 *.log
+# Track output from the README examples (--tracks_csv / --tracks_json in the repo root)
+/tracks*.csv
+/tracks*.json*
 
 # Generated synthetic datasets (tools/make_synthetic_data.cmake)
 data/

@@ -228,7 +228,7 @@ folder in VS / VS Code with the CMake Tools extension.
 | DNN runtime (Phase 4+) | OpenCV DNN first (CPU on every OS); ONNX Runtime later | ORT acceleration per OS: CUDA/TensorRT (Windows, Linux with NVIDIA GPU), DirectML (Windows), CoreML (macOS). No CUDA on macOS |
 | Camera SDK (Phase 6) | OptiTrack Camera SDK (Windows x64 only) | Point CMake at it with `OPTITRACK_CAMERASDK_DIR` |
 | Linux dependencies | apt: `libopencv-dev libgtest-dev ninja-build` | Building OpenCV's GTK backend through vcpkg on Linux means building GTK from source, which is slow and fragile, so Linux uses distro packages (OpenCV 4.6 on Ubuntu 24.04). Code must therefore stick to OpenCV APIs available since 4.6. vcpkg on Linux stays possible later (the `gtk`/`v4l` features are already in `vcpkg.json`) |
-| Training (Phase 4) | Python, separate venv in `training/` | Python 3.14 is installed; ML packages may lag new Python versions, so use 3.11/3.12 for training |
+| Training (Phase 4) | Python, separate venv in `training/` | Python 3.10 or newer; `setup_env.py` and the smoke test pass on 3.14 (dev PC) and 3.12 (CI) |
 
 ---
 
@@ -713,7 +713,7 @@ Next, roughly in order (what each needs in brackets):
    clone can build, test, run and start a training run using only the README and
    `training/README.md`, without help. So far everything has been built and run from
    developer scripts and CI; nobody has followed the docs from scratch, and the
-   training recipe has never been run. [your PC; for training, Python 3.10–3.12]
+   training recipe has never been run. [your PC; for training, Python 3.10+]
    - **Build from a fresh clone** with `tools\run.cmd` (Windows) or the Linux/macOS
      presets. Note every snag: missing prerequisites, CMake/Visual Studio versions,
      vcpkg location, the ~50-minute first OpenCV build, error messages. Fix the scripts
@@ -740,9 +740,12 @@ Next, roughly in order (what each needs in brackets):
      and on re-runs; YOLOX's exporter fails on current PyTorch (own `export_onnx.py`);
      PyTorch's install needs a short folder when Windows long paths are off (checked by
      `setup_env.py`); `fruitfinder` now exits with an error and a hint when a camera
-     delivers no frames. **Left:** your own pass through the docs; the webcam (the dev
-     PC's camera opens but delivers no frames, error 0xC00D3704: camera in use or
-     blocked); Linux/macOS runs of the docs; `--gpu` mode on a GPU machine. CI now runs
+     delivers no frames. Second pass (2026-11-24, `build\vs` configured from scratch with
+     VS 2026's bundled CMake 4.3.1 and vcpkg): `-Test` 157/157, every *First check*,
+     `setup_env.py` and the smoke test pass (Python 3.14.6); the webcam now delivers frames
+     (640x480, ~27 fps) — the earlier 0xC00D3704 was the camera being busy. **Left:** your
+     own pass through the docs; the live viewer on the webcam with real fruit (step 2);
+     Linux/macOS runs of the docs; `--gpu` mode on a GPU machine. CI now runs
      `setup_env.py` and the smoke test on Windows, Linux and macOS (Python 3.12;
      requirements are version ranges so every OS/Python finds wheels): pending the next
      push.
