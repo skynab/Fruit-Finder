@@ -239,6 +239,56 @@ TEST(TrackerHighRate, FalseDetectionOnBackgroundDiesWithoutRedetection) {
     EXPECT_TRUE(tracker.tracks().empty());
 }
 
+TEST(TrackerHighRate, SlowDetectorConfirmsConfidentTrackAtOnce) {
+    // A detection that arrives 30 frames (125 ms at 240 fps) late: a second detection would
+    // hold the track back by another detector period, so one confident detection confirms.
+    SyntheticSource src(movingApple(240));
+    ASSERT_TRUE(src.open());
+    OracleDetector oracle(src, {});
+    std::vector<Frame> recent;
+    Frame f;
+    for (int i = 0; i <= 30 && src.read(f); ++i) {
+        recent.push_back(f);
+    }
+    std::vector<const Frame*> newer;
+    for (size_t k = 1; k < recent.size(); ++k) {
+        newer.push_back(&recent[k]);
+    }
+    const auto dets = oracle.detect(recent.front());
+    ASSERT_EQ(dets.size(), 1u);
+
+    Tracker slow;
+    slow.step(recent.front());
+    slow.mergeDetections(dets, recent.front(), newer);
+    ASSERT_EQ(slow.tracks().size(), 1u);
+    EXPECT_EQ(slow.tracks()[0].state, TrackState::Confirmed);
+
+    // A less confident detection still needs a second one.
+    auto weak = dets;
+    weak[0].score = 0.6f;
+    Tracker unsure;
+    unsure.step(recent.front());
+    unsure.mergeDetections(weak, recent.front(), newer);
+    ASSERT_EQ(unsure.tracks().size(), 1u);
+    EXPECT_EQ(unsure.tracks()[0].state, TrackState::Tentative);
+
+    // So does a fast detector (result on the frame it was computed on, no known period).
+    Tracker fast;
+    fast.step(recent.back());
+    fast.mergeDetections(oracle.detect(recent.back()), recent.back());
+    ASSERT_EQ(fast.tracks().size(), 1u);
+    EXPECT_EQ(fast.tracks()[0].state, TrackState::Tentative);
+
+    // And the rule can be switched off.
+    TrackerConfig off;
+    off.confirm_single_slow_s = 0.0;
+    Tracker strict(off);
+    strict.step(recent.front());
+    strict.mergeDetections(dets, recent.front(), newer);
+    ASSERT_EQ(strict.tracks().size(), 1u);
+    EXPECT_EQ(strict.tracks()[0].state, TrackState::Tentative);
+}
+
 // ---------------------------------------------------------------- preloaded source
 
 TEST(PreloadedSource, ServesFramesFromMemory) {

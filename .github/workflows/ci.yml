@@ -129,6 +129,27 @@ jobs:
       - name: Smoke test (app starts and links)
         run: ./build/${{ matrix.preset }}/fruitfinder --help
 
+      # ---------------------------------------------------------------- training chain
+      # Same steps as training/README.md step 0: environment, then data -> a few YOLOX
+      # training steps -> ONNX -> fruitfinder --detector=dnn --eval, on the CPU.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: training/requirements.txt
+
+      - name: Training environment
+        run: |
+          torch=cpu
+          if [ "$RUNNER_OS" = "macOS" ]; then torch=pypi; fi   # PyPI's macOS build is the CPU one
+          python training/setup_env.py --torch=$torch
+
+      - name: Training smoke test
+        run: |
+          py=training/.venv/bin/python
+          if [ "$RUNNER_OS" = "Windows" ]; then py=training/.venv/Scripts/python.exe; fi
+          "$py" training/smoke_test.py --build-dir build/${{ matrix.preset }}
+
       # ---------------------------------------------------------------- diagnostics
       - name: Upload vcpkg logs on failure
         if: failure() && matrix.vcpkg

@@ -161,7 +161,8 @@ void benchRing() {
 /// @p period frames merge oracle detections computed on the frame @p latency frames ago.
 /// Prints tracking metrics and per-fruit recall. Used to tune high-rate tracking.
 void benchHighRate(const std::string& scene_path, int frames, int latency, int period,
-                   float scale, int trace_object, bool appearance) {
+                   float scale, int trace_object, bool appearance, float single_score,
+                   float false_positives) {
     auto scene = loadScene(scene_path);
     if (!scene) {
         return;
@@ -182,9 +183,15 @@ void benchHighRate(const std::string& scene_path, int frames, int latency, int p
     src.open();
     OracleDetector::Options oo;
     oo.position_noise_px = 0.5f;
+    oo.false_positives = false_positives;
     OracleDetector oracle(src, oo);
     TrackerConfig tracker_cfg;
     tracker_cfg.appearance.enabled = appearance;
+    if (single_score <= 0.f) {
+        tracker_cfg.confirm_single_slow_s = 0.0;  // always confirm_detections
+    } else {
+        tracker_cfg.confirm_single_score = single_score;
+    }
     Tracker tracker(tracker_cfg);
     TrackingEvaluator eval;
     std::deque<Frame> recent;
@@ -288,6 +295,7 @@ int main(int argc, char** argv) {
     if (only.empty() || only == "ring") benchRing();
     if (only == "highrate") {
         // fruitfinder_bench highrate SCENE [frames] [latency] [period] [scale] [trace] [appearance]
+        //                            [single-detection confirm score, 0 = off] [false boxes/detection]
         const std::string scene = argc > 2 ? argv[2] : "config/scenes/highspeed_mono.yaml";
         const int frames = argc > 3 ? std::atoi(argv[3]) : 1000;
         const int latency = argc > 4 ? std::atoi(argv[4]) : 18;
@@ -295,7 +303,10 @@ int main(int argc, char** argv) {
         const float scale = argc > 6 ? static_cast<float>(std::atof(argv[6])) : 1.f;
         const int trace = argc > 7 ? std::atoi(argv[7]) : -1;  // object id to trace per frame
         const bool appearance = argc > 8 ? std::atoi(argv[8]) != 0 : true;
-        benchHighRate(scene, frames, latency, period, scale, trace, appearance);
+        const float single = argc > 9 ? static_cast<float>(std::atof(argv[9]))
+                                      : TrackerConfig{}.confirm_single_score;
+        const float fp = argc > 10 ? static_cast<float>(std::atof(argv[10])) : 0.f;
+        benchHighRate(scene, frames, latency, period, scale, trace, appearance, single, fp);
     }
     return 0;
 }

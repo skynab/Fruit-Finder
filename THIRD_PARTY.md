@@ -13,7 +13,6 @@ This is an engineering inventory, not legal advice.
 | [PyTorch](https://pytorch.org) | training only (`training/`) | BSD-3-Clause | no |
 | [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) code | training only | Apache-2.0 | no (the exported ONNX weights ship) |
 | Python packages in [training/requirements.txt](training/requirements.txt): NumPy, opencv-python-headless, loguru, tqdm, tabulate, psutil, thop, TensorBoard, pycocotools, ONNX, onnxscript | training only | BSD / MIT / Apache-2.0 (tqdm: MIT + MPL-2.0) | no |
-| [FiftyOne](https://github.com/voxel51/fiftyone) (optional) | downloading Open Images | Apache-2.0 | no |
 
 OpenCV pulls in further libraries (libjpeg-turbo, libpng, zlib, protobuf, …). vcpkg
 collects each one's license text in `build/<preset>/vcpkg_installed/<triplet>/share/<port>/copyright`;
@@ -30,6 +29,9 @@ lists its dependencies' licenses in `/usr/share/doc/<package>/copyright`.
   build with `FRUIT_WITH_OPTITRACK=ON`.
 - **Open Images** (if used for training): annotations CC BY 4.0, images listed as
   CC BY 2.0 — attribution requirements; review before shipping weights trained on it.
+  `training/get_openimages.py` keeps each image's author, license and source page in
+  `attribution.csv`. (It replaces FiftyOne, which bundles a MongoDB server that is not
+  permissively licensed.)
 - **Synthetic data** from `fruitfinder_dataset` is generated in-house (no third-party
   content).
 

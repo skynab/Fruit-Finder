@@ -404,9 +404,10 @@ track CSV has the same information), real-fruit webcam check. Findings:
 - **Classes:** banana, apple, orange, lemon, grape (cluster), blueberry (single + cluster),
   strawberry, pineapple, watermelon (whole and sliced?), pear — final list to be confirmed.
 - **Data:**
-  - Public: Open Images V7 has many fruit classes (banana, apple, grape, pineapple,
-    watermelon, strawberry, orange, lemon, pear, …). Blueberry coverage needs checking;
-    LVIS or our own photos may be needed.
+  - Public: Open Images V7 has 9 of the 10 classes, ~4,200 usable train images after
+    filtering (`training/get_openimages.py`). No blueberry boxes (only an image tag:
+    ~520 tagged train images, listed for own labelling); blueberries need our own labels
+    (or LVIS, licence to check).
   - Own captures: record the real scene and real fruit with the actual cameras, then label
     them (CVAT or Label Studio). Even a few hundred labeled frames from the target setup
     help a lot.
@@ -436,11 +437,16 @@ on a CPU (`training/smoke_test.py`); a real training run has not been done.**
   classes, colour + grayscale mix, clutter, lighting/colour jitter, motion blur, overlap
   control so every visible fruit is labelled, `--preview` for label checks). ~30 img/s.
 - `training/merge_coco.py`: merges COCO datasets (synthetic, Open Images exports, own
-  labels) onto the 10 classes. Tested on generated data.
+  labels) onto the 10 classes. Tested on generated data and Open Images.
+- `training/get_openimages.py`: Open Images V7 fruit subset as COCO, streamed from the
+  official CSVs, with filters for labels that would mislead training (generic "Fruit"
+  boxes, group boxes, depictions, tagged-but-unboxed fruit, unboxed blueberries) and an
+  attribution file. Tested on the validation split (boxes checked by eye); train/test
+  counted.
 - `training/exps/fruit_yolox_{s,tiny}.py` + `config/models/fruit_yolox_{s,tiny}.yaml`:
   training recipe and matching runtime configs (class order checked by a unit test).
-- `training/setup_env.py` + `requirements.txt`: pinned environment (PyTorch 2.15, YOLOX
-  at a pinned commit on the path, nothing compiled). `training/export_onnx.py` replaces
+- `training/setup_env.py` + `requirements.txt`: environment (tested version ranges; PyTorch
+  2.15 here, YOLOX at a pinned commit on the path, nothing compiled). `training/export_onnx.py` replaces
   YOLOX's exporter, which calls a function removed from recent PyTorch.
 - `training/smoke_test.py`: synthetic data → merge → a few YOLOX training steps (CPU
   loop; YOLOX's own trainer needs CUDA, `--gpu`) → ONNX → `fruitfinder --eval`. Passes
@@ -522,7 +528,13 @@ Known limits / next steps:
   bounded: a class-locked track on another fruit's detection is dropped to lost at once,
   and any track not re-detected for 0.2 s (or 3 detector periods) is lost (it keeps its
   id for a later detection).
-- New tracks need two detections: start-up delay ≈ latency + detector period.
+- ~~New tracks need two detections: start-up delay ≈ latency + detector period~~ done for
+  slow detectors: when the detector's period or its result's delay is ≥ 0.1 s, one
+  detection scoring ≥ 0.7 confirms a new track (`confirm_single_slow_s`,
+  `confirm_single_score`). Simulation, 500 fps: 100 ms latency MOTA 0.41 → 0.47,
+  300 ms 0.02 → 0.15 (IDF1 0.11 → 0.48); fast detectors unchanged; random false boxes
+  (oracle, scores 0.2–0.6) don't get through. Real-time 220 ms runs: MOTA ~0.07–0.26 →
+  ~0.36–0.39 (few detections per clip, so noisy).
 - ~~Large search windows cost up to ~0.6 ms/track~~ done: coarse-to-fine search (1/2 or
   1/4 resolution first, best 2 coarse peaks refined at full template resolution) and a
   direct integer NCC instead of OpenCV's DFT-based matchTemplate for small searches
@@ -730,8 +742,10 @@ Next, roughly in order (what each needs in brackets):
      `setup_env.py`); `fruitfinder` now exits with an error and a hint when a camera
      delivers no frames. **Left:** your own pass through the docs; the webcam (the dev
      PC's camera opens but delivers no frames, error 0xC00D3704: camera in use or
-     blocked); Linux/macOS runs of the docs and the smoke test; `--gpu` mode on a GPU
-     machine.
+     blocked); Linux/macOS runs of the docs; `--gpu` mode on a GPU machine. CI now runs
+     `setup_env.py` and the smoke test on Windows, Linux and macOS (Python 3.12;
+     requirements are version ranges so every OS/Python finds wheels): pending the next
+     push.
 2. Real-fruit check of detection + tracking in front of a webcam: first real-world
    numbers for the classical and COCO detectors and the tracker settings [webcam, fruit].
 3. Phase 6: compile and run the OptiTrack source against the Camera SDK; record real

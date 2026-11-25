@@ -21,8 +21,8 @@ training/.venv/Scripts/python training/smoke_test.py    # Windows
 training/.venv/bin/python training/smoke_test.py        # Linux / macOS
 ```
 
-`setup_env.py` creates `training/.venv` with pinned versions of PyTorch,
-[requirements.txt](requirements.txt) and YOLOX (a pinned checkout in `training/.yolox`,
+`setup_env.py` creates `training/.venv` with PyTorch (capped below the next untested
+version), [requirements.txt](requirements.txt) and YOLOX (a pinned checkout in `training/.yolox`,
 put on the environment's path; nothing is compiled). Re-running it is safe.
 
 `smoke_test.py` generates 240 synthetic images, merges them with `merge_coco.py`, trains
@@ -46,11 +46,42 @@ and grayscale.
 | Source | How | License notes |
 |---|---|---|
 | **Synthetic** | `fruitfinder_dataset --out=data/fruit_synth --count=20000 --preview=20` | generated here; no restrictions |
-| **Open Images V7** (real photos; banana, apple, orange, lemon, grape, strawberry, pineapple, watermelon, pear — check whether blueberry exists) | e.g. FiftyOne (Apache-2.0): `foz.load_zoo_dataset("open-images-v7", split="train", label_types=["detections"], classes=[...])`, then export as COCO | annotations CC BY 4.0; images listed by Google as CC BY 2.0 — attribution needed; legal review before shipping weights |
+| **Open Images V7** (real photos of 9 classes; no blueberry) | `get_openimages.py`, below | annotations CC BY 4.0; images listed by Google as CC BY 2.0 — attribution needed (kept in `attribution.csv`); legal review before shipping weights |
 | **Your own footage** (most important) | record with `fruitfinder --record=...`, extract frames, label in CVAT or Label Studio, export COCO | yours |
 
 For the OptiTrack path, label real **grayscale** frames from the actual cameras and
 lighting; even a few hundred help more than thousands of synthetic images.
+
+### Open Images
+
+```sh
+training/.venv/Scripts/python training/get_openimages.py --split train --per-class 1500   # Windows
+training/.venv/bin/python training/get_openimages.py --split train --per-class 1500       # Linux / macOS
+training/.venv/bin/python training/get_openimages.py --split test --per-class 300
+```
+
+It streams Open Images' own CSV files (nothing large is stored), picks images per class,
+downloads them from the official public bucket shrunk to 1024 px, and writes
+`data/openimages/<split>/{images/, labels.json, attribution.csv}`. `--count-only` reports
+what is available without downloading. Streaming the train lists (about 5.5 GB) takes a
+few minutes; the downloads themselves go fast (about 20 images/s here).
+
+Usable images after filtering, Nov 2026, train split (the test split adds 521 more and
+validation 164; an image can hold several classes):
+
+| banana | apple | orange | lemon | grape | strawberry | pineapple | watermelon | pear |
+|---|---|---|---|---|---|---|---|---|
+| 369 | 607 | 767 | 530 | 650 | 886 | 209 | 231 | 173 |
+
+Skipped, because their labels would teach the detector something wrong: images with a
+generic "Fruit" box (may be one of ours, unlabelled), boxes around a pile of fruit (except
+grapes: our grape class is the cluster), drawings, rotated images, images tagged as
+showing one of our fruit without boxes for it, and images tagged as showing blueberries
+(Open Images has no blueberry boxes, so the model would learn blueberries as
+background). The ~520 blueberry-tagged train images are listed in
+`blueberry_candidates.txt`: a ready source for labelling blueberries yourself. Open Images
+boxes are not perfect (an occasional box around a whole bunch of bananas); spot-check with
+a few images.
 
 Merge everything into one COCO 2017-layout folder (category names are mapped to the 10
 classes; anything else is dropped):
@@ -58,7 +89,8 @@ classes; anything else is dropped):
 ```sh
 python training/merge_coco.py data/fruit_all \
   --train data/fruit_synth/annotations/instances_train2017.json:data/fruit_synth/train2017 \
-  --train data/openimages/labels.json:data/openimages/data \
+  --train data/openimages/train/labels.json:data/openimages/train/images \
+  --train data/openimages/test/labels.json:data/openimages/test/images \
   --val   data/my_footage/annotations/instances_val2017.json:data/my_footage/val2017 \
   --link
 ```

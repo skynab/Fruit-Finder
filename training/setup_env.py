@@ -27,8 +27,10 @@ HERE = Path(__file__).resolve().parent
 YOLOX_URL = "https://github.com/Megvii-BaseDetection/YOLOX"
 YOLOX_COMMIT = "6ddff4824372906469a7fae2dc3206c7aa4bbaee"
 
-# Tested with these PyTorch versions; any recent pair should work.
-TORCH_PACKAGES = ["torch==2.15.0", "torchvision==0.29.2"]
+# Tested with torch 2.15.0 + torchvision 0.29.2 (Python 3.11+; Python 3.10 gets 2.14.1).
+# Capped because export_onnx.py uses PyTorch's older ONNX exporter (opset 11, which OpenCV
+# reads), which PyTorch has deprecated: raise the cap after checking smoke_test.py passes.
+TORCH_PACKAGES = ["torch>=2.4,<2.16", "torchvision>=0.19,<0.30"]
 
 
 def run(cmd, **kw):

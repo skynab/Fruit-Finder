@@ -693,11 +693,18 @@ void Tracker::mergeDetections(const std::vector<Detection>& dets, const Frame& d
     // New tracks start at the detection's time and position; the next step() predicts
     // them forward and the template search (with a wide window, since the position is
     // uncertain) finds them in the current frame.
+    // A slow detector (known from its period, or on its first results from their delay)
+    // confirms a confident new track at once rather than a whole period later.
+    const bool slow_detector =
+        cfg_.confirm_single_slow_s > 0.0 &&
+        std::max(det_period_s_, nsToSeconds(latest.t_ns - t_k)) >= cfg_.confirm_single_slow_s;
     for (size_t i : high) {
         if (used[i] || dets[i].score < cfg_.new_track_score) {
             continue;
         }
-        Track t = makeTrack(dets[i], t_k, cfg_.confirm_detections);
+        const int confirm_needed =
+            slow_detector && dets[i].score >= cfg_.confirm_single_score ? 1 : cfg_.confirm_detections;
+        Track t = makeTrack(dets[i], t_k, confirm_needed);
         noteLook(t, dets[i], dets, looks, false);
         t.appearance = makeTemplate(det_frame.image, dets[i].box, cfg_.refine);
         t.anchor = t.appearance;

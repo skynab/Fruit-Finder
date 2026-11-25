@@ -63,6 +63,12 @@ struct TrackerConfig {
 
     // High-rate mode (step() + mergeDetections())
     int confirm_detections = 2;       ///< detections needed to confirm a new track
+    double confirm_single_slow_s = 0.1; ///< with a slow detector (its period or its result's
+                                      ///< delay at least this long), one detection scoring at
+                                      ///< least confirm_single_score confirms a new track: a
+                                      ///< second detection would hold it back by a whole
+                                      ///< detector period. 0 = always confirm_detections
+    float confirm_single_score = 0.7f;
     double redetect_timeout_s = 0.2;  ///< a track not re-detected for this long (or 3 detector
                                       ///< periods, if longer) is lost: the template alone could
                                       ///< be following background or another fruit. It keeps

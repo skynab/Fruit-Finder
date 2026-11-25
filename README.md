@@ -330,8 +330,11 @@ handles **every** frame: it predicts each fruit and refines its position by gray
 template matching (with drift correction). The detector runs on its own thread on the
 newest frame, at whatever rate it manages. Its late results are matched against where
 each track was *at the detection frame's time*. New tracks are "caught up" through the
-recent frames, so they start at the fruit's current position. Capture never waits on
-tracking (live sources drop frames if tracking falls behind; files are lossless).
+recent frames, so they start at the fruit's current position. With a slow detector (period
+or result delay of 0.1 s or more), a new track is reported as soon as one detection with a
+score of at least 0.7 arrives, rather than after a second detection a whole period later.
+Capture never waits on tracking (live sources drop frames if tracking falls behind; files
+are lossless).
 
 ```powershell
 # 500 fps grayscale, a 35 ms detector emulated by the oracle, real time
@@ -356,7 +359,8 @@ Micro-benchmarks and a deterministic latency simulation:
 ```powershell
 .\build\msvc-release\fruitfinder_bench.exe                     # refine, Kalman, assignment, ring
 .\build\msvc-release\fruitfinder_bench.exe highrate config/scenes/highspeed_mono.yaml 500 17 17
-#   args: scene, frames, detector latency (frames), detector period (frames), [scale], [trace object id]
+#   args: scene, frames, detector latency (frames), detector period (frames), [scale], [trace object id],
+#         [appearance 0/1], [single-detection confirm score, 0 = off], [false boxes per detection]
 ```
 
 ### Other options
