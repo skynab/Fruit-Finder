@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "app_config.hpp"
+#include "fruitfinder/core/config_file.hpp"
 #include "test_utils.hpp"
 
 using namespace fruitfinder;
@@ -49,4 +50,28 @@ TEST(AppConfig, OnlyOverridesKeysPresent) {
 TEST(AppConfig, MissingFileFails) {
     AppConfig cfg;
     EXPECT_FALSE(loadAppConfig("no/such/config.yaml", cfg));
+}
+
+// Windows PowerShell 5.1 writes UTF-8 with a byte-order mark; OpenCV alone rejects it.
+TEST(ConfigFile, AcceptsUtf8ByteOrderMark) {
+    test::TempDir tmp;
+    const auto path = tmp.path() / "bom.yaml";
+    std::ofstream(path, std::ios::binary) << "\xEF\xBB\xBF%YAML:1.0\n---\nsource: \"webcam:1\"\nspeed: 2\n";
+    AppConfig cfg;
+    ASSERT_TRUE(loadAppConfig(path, cfg));
+    EXPECT_EQ(cfg.source, "webcam:1");
+    EXPECT_DOUBLE_EQ(cfg.speed, 2.0);
+
+    cv::FileStorage fs;
+    ASSERT_TRUE(openConfigFile(fs, path));
+    EXPECT_EQ(static_cast<std::string>(fs["source"]), "webcam:1");
+}
+
+TEST(ConfigFile, EmptyOrMissingFileIsNotOpened) {
+    test::TempDir tmp;
+    const auto empty = tmp.path() / "empty.yaml";
+    std::ofstream(empty, std::ios::binary) << "\xEF\xBB\xBF";
+    cv::FileStorage fs;
+    EXPECT_FALSE(openConfigFile(fs, empty));
+    EXPECT_FALSE(openConfigFile(fs, tmp.path() / "missing.yaml"));
 }

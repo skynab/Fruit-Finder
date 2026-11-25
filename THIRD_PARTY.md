@@ -12,7 +12,8 @@ This is an engineering inventory, not legal advice.
 | [vcpkg](https://github.com/microsoft/vcpkg) | dependency builds | MIT | no (build tool) |
 | [PyTorch](https://pytorch.org) | training only (`training/`) | BSD-3-Clause | no |
 | [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) code | training only | Apache-2.0 | no (the exported ONNX weights ship) |
-| Python packages in [training/requirements.txt](training/requirements.txt): NumPy, opencv-python-headless, loguru, tqdm, tabulate, psutil, thop, TensorBoard, pycocotools, ONNX, onnxscript | training only | BSD / MIT / Apache-2.0 (tqdm: MIT + MPL-2.0) | no |
+| [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) pretrained PyTorch weights (`yolox_s.pth`, `yolox_tiny.pth`) | starting point for training (`-c` / `train_cpu.py --init`) | Apache-2.0 | as part of the trained weights derived from them |
+| Python packages in [training/requirements.txt](training/requirements.txt): NumPy, opencv-python-headless, loguru, tqdm, tabulate, psutil, thop, TensorBoard, pycocotools, ONNX | training only | BSD / MIT / Apache-2.0 (tqdm: MIT + MPL-2.0) | no |
 
 OpenCV pulls in further libraries (libjpeg-turbo, libpng, zlib, protobuf, …). vcpkg
 collects each one's license text in `build/<preset>/vcpkg_installed/<triplet>/share/<port>/copyright`;

@@ -8,8 +8,10 @@ Everything here must stay permissively licensed (the product is commercial); see
 [../THIRD_PARTY.md](../THIRD_PARTY.md).
 
 **Status:** the data tools are tested, and `smoke_test.py` runs the whole chain (data →
-training steps → ONNX → `fruitfinder`) on a CPU. A full training run has not been done
-yet; in practice it needs an NVIDIA GPU (CPU training of YOLOX-S would take days).
+training steps → ONNX → `fruitfinder`) on a CPU. A short CPU run on real Open Images
+photos (`train_cpu.py`, below) reached mAP 0.41 / AP50 0.57 on held-out photos in 90
+minutes. A full training run has not been done yet; in practice it needs an NVIDIA GPU
+(CPU training of YOLOX-S to convergence would take days).
 
 ## 0. Set up and check the chain (any PC, ~15 minutes)
 
@@ -115,6 +117,35 @@ export FRUIT_DATA=/path/to/Fruit-Finder/data/fruit_all          # PowerShell: $e
 
 `fruit_yolox_tiny.py` is the faster 416×416 variant (≈ YOLOX-Nano speed class, better
 accuracy).
+
+### No GPU yet: a short run on the CPU
+
+`train_cpu.py` trains with YOLOX's model, data loader (mosaic), loss and EMA weights on
+the CPU and reports COCO mAP and AP50 per class on the dataset's val split every
+`--eval-every` steps. YOLOX's own evaluator also needs CUDA, so `--eval-only` is the way to
+measure any checkpoint (GPU-trained too) on a CPU. To check real data before paying for
+GPU time, hold the Open Images test split out as val:
+
+```sh
+python training/merge_coco.py data/oi_cpu \
+  --train data/openimages/train/labels.json:data/openimages/train/images \
+  --val   data/openimages/test/labels.json:data/openimages/test/images --link
+curl -L -o training/.yolox/yolox_tiny.pth https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.pth
+training/.venv/Scripts/python training/train_cpu.py --exp training/exps/fruit_yolox_tiny.py \
+  --data data/oi_cpu --out data/oi_cpu_run --init training/.yolox/yolox_tiny.pth --steps 3000
+training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_yolox_tiny.py \
+  --ckpt data/oi_cpu_run/last.pth --out data/oi_cpu_run/fruit_oi_cpu_tiny.onnx
+```
+
+Result on the dev PC (4 cores, batch 8, 1.75 s/step, 88 minutes, ≈ 6 epochs over 4,130
+images, from the COCO weights): **mAP 0.411, AP50 0.566** on the 512 held-out test photos.
+AP50 per class: lemon 0.73, apple 0.70, watermelon 0.68, pear 0.63, pineapple 0.61,
+grape 0.57, banana 0.51, orange 0.39, strawberry 0.27 (no blueberry in Open Images). Still
+rising at the end (0.29 at step 500, 0.49 at 2000), so a GPU run of the full schedule should
+do much better. In `fruitfinder` the exported model decodes correctly (≈ 60 ms per frame on
+the CPU); on the synthetic `fruit_mix` scene it finds orange, grape, banana and apple well but
+not the synthetic strawberries, pineapples and watermelons, which look nothing like real ones —
+judge models on real images.
 
 ## 3. Export to ONNX and use it
 

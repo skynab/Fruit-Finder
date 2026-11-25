@@ -4,6 +4,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "fruitfinder/core/config_file.hpp"
 #include "fruitfinder/core/log.hpp"
 
 namespace fruitfinder {
@@ -30,8 +31,8 @@ void readInto(const cv::FileNode& root, const char* key, T& value) {
 
 bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
     try {
-        cv::FileStorage fs(path.string(), cv::FileStorage::READ);
-        if (!fs.isOpened()) {
+        cv::FileStorage fs;
+        if (!openConfigFile(fs, path)) {
             logError("Could not open config file " + path.string());
             return false;
         }

@@ -432,7 +432,9 @@ accuracy target (e.g. mAP@0.5 per class); grayscale model is evaluated separatel
 detector time is benchmarked on this machine.
 
 **Status: data tooling and training environment done; the chain is checked end to end
-on a CPU (`training/smoke_test.py`); a real training run has not been done.**
+on a CPU (`training/smoke_test.py`); a short CPU run on real Open Images photos works
+(`training/train_cpu.py`: YOLOX-Tiny from COCO weights, 88 minutes, mAP 0.41 / AP50 0.57
+on 512 held-out photos, still rising); a full (GPU) training run has not been done.**
 - `fruitfinder_dataset`: domain-randomised synthetic images in COCO 2017 layout (10
   classes, colour + grayscale mix, clutter, lighting/colour jitter, motion blur, overlap
   control so every visible fruit is labelled, `--preview` for label checks). ~30 img/s.
@@ -451,7 +453,10 @@ on a CPU (`training/smoke_test.py`); a real training run has not been done.**
 - `training/smoke_test.py`: synthetic data → merge → a few YOLOX training steps (CPU
   loop; YOLOX's own trainer needs CUDA, `--gpu`) → ONNX → `fruitfinder --eval`. Passes
   for both YOLOX-Tiny and YOLOX-S in about a minute on the dev PC.
-- Known gaps: synthetic pears are plain ellipses; no real images yet. Real, labelled
+- `training/train_cpu.py`: short CPU training with YOLOX's model, loader, loss and EMA,
+  plus COCO mAP / per-class AP50 on the val split (YOLOX's evaluator needs CUDA);
+  `--eval-only` measures any checkpoint on a CPU.
+- Known gaps: synthetic pears are plain ellipses; no own footage yet. Real, labelled
   grayscale frames from the target cameras will matter most.
 
 ### Phase 5 — High-rate architecture
@@ -743,7 +748,9 @@ Next, roughly in order (what each needs in brackets):
      delivers no frames. Second pass (2026-11-24, `build\vs` configured from scratch with
      VS 2026's bundled CMake 4.3.1 and vcpkg): `-Test` 157/157, every *First check*,
      `setup_env.py` and the smoke test pass (Python 3.14.6); the webcam now delivers frames
-     (640x480, ~27 fps) — the earlier 0xC00D3704 was the camera being busy. **Left:** your
+     (640x480, ~27 fps) — the earlier 0xC00D3704 was the camera being busy. Config files with
+     a UTF-8 byte-order mark (PowerShell 5.1 `Set-Content`/`Out-File -Encoding utf8`) failed
+     to parse; all config readers now go through `openConfigFile`, which accepts it. **Left:** your
      own pass through the docs; the live viewer on the webcam with real fruit (step 2);
      Linux/macOS runs of the docs; `--gpu` mode on a GPU machine. CI now runs
      `setup_env.py` and the smoke test on Windows, Linux and macOS (Python 3.12;

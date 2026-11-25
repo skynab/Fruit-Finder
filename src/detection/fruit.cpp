@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include "fruitfinder/core/config_file.hpp"
 #include "fruitfinder/core/log.hpp"
 
 namespace fruitfinder {
@@ -124,7 +125,7 @@ FruitCatalog defaultFruitCatalog() {
 std::optional<FruitCatalog> loadFruitCatalog(const std::filesystem::path& path) {
     cv::FileStorage fs;
     try {
-        if (!fs.open(path.string(), cv::FileStorage::READ)) {
+        if (!openConfigFile(fs, path)) {
             logError("Could not open fruit catalog " + path.string());
             return std::nullopt;
         }

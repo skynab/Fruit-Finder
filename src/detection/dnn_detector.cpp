@@ -6,6 +6,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "fruitfinder/core/config_file.hpp"
 #include "fruitfinder/core/log.hpp"
 
 namespace fs = std::filesystem;
@@ -37,7 +38,7 @@ const std::vector<std::string>& cocoClassNames() {
 std::optional<DnnConfig> loadDnnConfig(const fs::path& path) {
     cv::FileStorage file;
     try {
-        if (!file.open(path.string(), cv::FileStorage::READ)) {
+        if (!openConfigFile(file, path)) {
             logError("Could not open model config " + path.string());
             return std::nullopt;
         }

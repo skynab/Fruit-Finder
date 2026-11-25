@@ -66,6 +66,7 @@ endif()
 # Core library: types, frame sources, recording. No GUI, so tests run headless.
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_core
+    src/core/config_file.cpp
     src/core/fps_counter.cpp
     src/core/frame.cpp
     src/core/frame_pool.cpp

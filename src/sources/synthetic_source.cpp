@@ -6,6 +6,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "fruitfinder/core/config_file.hpp"
 #include "fruitfinder/core/log.hpp"
 #include "synthetic_shading.hpp"
 
@@ -235,7 +236,7 @@ cv::Scalar readColor(const cv::FileNode& n, const char* key, cv::Scalar def) {
 std::optional<SynthScene> loadScene(const fs::path& path) {
     cv::FileStorage file;
     try {
-        if (!file.open(path.string(), cv::FileStorage::READ)) {
+        if (!openConfigFile(file, path)) {
             logError("Could not open scene file " + path.string());
             return std::nullopt;
         }

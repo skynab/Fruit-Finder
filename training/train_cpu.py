@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Short training of a Fruit-Finder YOLOX experiment on the CPU, with COCO mAP per class.
+
+YOLOX's trainer and evaluator need CUDA. This uses YOLOX's own model, data loader
+(mosaic etc.), loss and post-processing on the CPU, with EMA weights, warmup + cosine
+learning rate, a final stretch without mosaic, and pycocotools for the evaluation (on the
+dataset's val split). Good for checking a dataset before spending GPU time, and with
+--eval-only for measuring any checkpoint (also GPU-trained ones) on real images.
+
+    # 3000 steps from the COCO-pretrained weights (YOLOX-Tiny: ~1.8 s/step on 4 cores)
+    training/.venv/Scripts/python training/train_cpu.py --exp training/exps/fruit_yolox_tiny.py \\
+        --data data/oi_cpu --out data/oi_cpu_run --init training/.yolox/yolox_tiny.pth
+    # per-class accuracy of a checkpoint on the val split
+    training/.venv/Scripts/python training/train_cpu.py --exp training/exps/fruit_yolox_tiny.py \\
+        --data data/oi_cpu --out data/oi_cpu_run --init data/oi_cpu_run/last.pth --eval-only
+
+--data is a COCO 2017-layout folder (merge_coco.py output). Writes last.pth (EMA weights,
+loadable by export_onnx.py) and log.jsonl to --out.
+"""
+import argparse
+import contextlib
+import io
+import json
+import math
+import os
+import sys
+import time
+import warnings
+from pathlib import Path
+
+
+def evaluate(model, exp, batch, max_images=0):
+    import numpy as np
+    import torch
+    from pycocotools.cocoeval import COCOeval
+    from yolox.utils import postprocess, xyxy2xywh
+
+    loader = exp.get_eval_loader(batch_size=batch, is_distributed=False)
+    ds = loader.dataset
+    model.eval()
+    dets, n, t0 = [], 0, time.time()
+    with torch.no_grad():
+        for imgs, _, info_imgs, ids in loader:
+            outs = postprocess(model(imgs.float()), exp.num_classes, exp.test_conf, exp.nmsthre)
+            for out, h, w, img_id in zip(outs, info_imgs[0], info_imgs[1], ids):
+                if out is None:
+                    continue
+                scale = min(exp.test_size[0] / float(h), exp.test_size[1] / float(w))
+                boxes = xyxy2xywh(out[:, :4] / scale)
+                scores = out[:, 4] * out[:, 5]
+                for b, s, c in zip(boxes.tolist(), scores.tolist(), out[:, 6].tolist()):
+                    dets.append({"image_id": int(img_id), "category_id": ds.class_ids[int(c)],
+                                 "bbox": b, "score": s})
+            n += imgs.shape[0]
+            if max_images and n >= max_images:
+                break
+    model.train()
+    secs = time.time() - t0
+    if not dets:
+        return {"mAP": 0.0, "AP50": 0.0, "per_class": {}, "dets": 0, "secs": secs}
+    gt = ds.coco
+    with contextlib.redirect_stdout(io.StringIO()):
+        dt = gt.loadRes(dets)
+        ev = COCOeval(gt, dt, "bbox")
+        if max_images:
+            ev.params.imgIds = sorted({d["image_id"] for d in dets})
+        ev.evaluate(); ev.accumulate(); ev.summarize()
+    prec = ev.eval["precision"]  # [T, R, K, A, M]
+    per_class = {}
+    for k, cat_id in enumerate(ev.params.catIds):
+        p = prec[0, :, k, 0, -1]
+        p = p[p > -1]
+        if p.size:
+            per_class[gt.cats[int(cat_id)]["name"]] = float(np.mean(p))
+    return {"mAP": float(ev.stats[0]), "AP50": float(ev.stats[1]), "per_class": per_class,
+            "dets": len(dets), "secs": secs}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--exp", required=True)
+    p.add_argument("--data", required=True, help="COCO 2017-layout folder (FRUIT_DATA)")
+    p.add_argument("--out", required=True, type=Path, help="output folder")
+    p.add_argument("--steps", type=int, default=3000)
+    p.add_argument("--batch", type=int, default=8)
+    p.add_argument("--lr-per-img", type=float, default=0.01 / 64)
+    p.add_argument("--warmup", type=int, default=300)
+    p.add_argument("--eval-every", type=int, default=500)
+    p.add_argument("--eval-images", type=int, default=0, help="evaluate on the first N only (0 = all)")
+    p.add_argument("--no-aug-frac", type=float, default=0.15, help="final fraction without mosaic")
+    p.add_argument("--init", help="checkpoint to start from (shape-mismatched layers skipped)")
+    p.add_argument("--threads", type=int, default=0, help="PyTorch CPU threads (0 = default)")
+    p.add_argument("--eval-only", action="store_true", help="evaluate --init on the val split and exit")
+    args = p.parse_args()
+
+    import torch
+    from yolox.exp import get_exp
+    from yolox.utils import ModelEMA
+    from yolox.utils.checkpoint import load_ckpt
+
+    os.environ["FRUIT_DATA"] = str(Path(args.data).resolve())
+    warnings.filterwarnings("ignore", message=".*pin_memory.*")
+    warnings.filterwarnings("ignore", message=".*torch.cuda.amp.*")
+    if args.threads:
+        torch.set_num_threads(args.threads)
+    torch.manual_seed(0)
+    args.out.mkdir(parents=True, exist_ok=True)
+    log = open(args.out / "log.jsonl", "a", encoding="utf-8")
+
+    exp = get_exp(args.exp)
+    exp.data_num_workers = 0
+    model = exp.get_model()
+    if args.init:
+        ck = torch.load(args.init, map_location="cpu", weights_only=True)
+        load_ckpt(model, ck.get("model", ck))
+        print(f"Initialised from {args.init}", flush=True)
+    if args.eval_only:
+        if not args.init:
+            sys.exit("--eval-only needs --init CHECKPOINT")
+        r = evaluate(model, exp, args.batch, args.eval_images)
+        print(f"mAP {r['mAP']:.3f}  AP50 {r['AP50']:.3f}  ({r['dets']} dets, {r['secs']:.0f} s)")
+        for k, v in r["per_class"].items():
+            print(f"  {k:12s} AP50 {v:.3f}")
+        return
+    model.train()
+    loader = exp.get_data_loader(batch_size=args.batch, is_distributed=False, no_aug=False)
+    optimizer = exp.get_optimizer(args.batch)
+    ema = ModelEMA(model, 0.9998)
+    base_lr = args.lr_per_img * args.batch
+    no_aug_at = int(args.steps * (1 - args.no_aug_frac))
+
+    def lr_at(i):
+        if i < args.warmup:
+            return base_lr * ((i + 1) / args.warmup) ** 2
+        f = (i - args.warmup) / max(1, args.steps - args.warmup)
+        return 0.05 * base_lr + 0.95 * base_lr * 0.5 * (1 + math.cos(math.pi * f))
+
+    print(f"{len(loader.dataset)} train images, batch {args.batch}, {args.steps} steps, "
+          f"lr {base_lr:.5f}, threads {torch.get_num_threads()}", flush=True)
+    t0, it, window = time.time(), iter(loader), []
+    for i in range(args.steps):
+        if i == no_aug_at:
+            print("  mosaic off, L1 loss on", flush=True)
+            loader.close_mosaic()
+            model.head.use_l1 = True
+            it = iter(loader)
+        for g in optimizer.param_groups:
+            g["lr"] = lr_at(i)
+        inps, targets = next(it)[:2]
+        out = model(inps.float(), targets.float())
+        loss = out["total_loss"]
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        ema.update(model)
+        v = float(loss.detach())
+        if not (v == v and v < 1e6):
+            sys.exit(f"Diverged at step {i + 1}: loss {v}")
+        window.append(v)
+        if (i + 1) % 50 == 0 or i == 0:
+            el = time.time() - t0
+            mean = sum(window) / len(window)
+            print(f"  step {i + 1:5d}/{args.steps}  loss {mean:7.3f}  lr {lr_at(i):.5f}  "
+                  f"{el / (i + 1):.2f} s/step  eta {(args.steps - i - 1) * el / (i + 1) / 60:.0f} min",
+                  flush=True)
+            log.write(json.dumps({"step": i + 1, "loss": mean, "t": el}) + "\n"); log.flush()
+            window = []
+        last = i + 1 == args.steps
+        if last or (args.eval_every and (i + 1) % args.eval_every == 0):
+            torch.save({"model": ema.ema.state_dict(), "step": i + 1}, args.out / "last.pth")
+            try:
+                r = evaluate(ema.ema, exp, args.batch, args.eval_images)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                model.train()
+                continue
+            pc = "  ".join(f"{k} {v:.2f}" for k, v in r["per_class"].items())
+            print(f"  EVAL step {i + 1}: mAP {r['mAP']:.3f}  AP50 {r['AP50']:.3f}  "
+                  f"({r['dets']} dets, {r['secs']:.0f} s)\n    AP50 per class: {pc}", flush=True)
+            log.write(json.dumps({"step": i + 1, "eval": r}) + "\n"); log.flush()
+    print(f"Done in {(time.time() - t0) / 60:.1f} min; weights in {args.out / 'last.pth'}")
+
+
+if __name__ == "__main__":
+    main()
