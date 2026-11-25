@@ -691,20 +691,44 @@ Done (details in each phase's *Status*):
 
 Next, roughly in order (what each needs in brackets):
 
-1. Real-fruit check of detection + tracking in front of a webcam: first real-world
+1. **Local setup: build, run and train on your own machine.** Goal: someone with a fresh
+   clone can build, test, run and start a training run using only the README and
+   `training/README.md`, without help. So far everything has been built and run from
+   developer scripts and CI; nobody has followed the docs from scratch, and the
+   training recipe has never been run. [your PC; for training, Python 3.10–3.12]
+   - **Build from a fresh clone** with `tools\run.cmd` (Windows) or the Linux/macOS
+     presets. Note every snag: missing prerequisites, CMake/Visual Studio versions,
+     vcpkg location, the ~50-minute first OpenCV build, error messages. Fix the scripts
+     or the README where it trips.
+   - **Run checklist:** `ctest` passes; viewer on a synthetic scene; webcam with
+     `classical` and `yolox-s` (model download); `--eval` on a scene; `--record` then
+     replay; `--tracks_csv`. Each a one-line command in the README that works as written.
+   - **Training environment:** a Python virtual environment with pinned versions of
+     PyTorch (CPU build here, CUDA build on a GPU machine), YOLOX and the export
+     dependencies (onnx, onnxsim). Check YOLOX installs on Windows (it may need the C++
+     build tools) and on Linux. Write it down as a requirements file plus setup steps.
+   - **Training smoke test (works on CPU):** one script that runs the whole chain on a
+     tiny set: `fruitfinder_dataset` (a few hundred images) → `merge_coco.py` → a few
+     YOLOX training iterations → ONNX export → `--detector=dnn:` loads the model and
+     `--eval` runs on `fruit_mix`. The accuracy is meaningless; the point is to prove the
+     recipe, the class order and the ONNX format before spending GPU time.
+   - **Done when:** the build, the run checklist and the training smoke test all work by
+     following the docs, on Windows and on at least one of Linux/macOS; then real training
+     (step 4) only needs data and a GPU.
+2. Real-fruit check of detection + tracking in front of a webcam: first real-world
    numbers for the classical and COCO detectors and the tracker settings [webcam, fruit].
-2. Phase 6: compile and run the OptiTrack source against the Camera SDK; record real
+3. Phase 6: compile and run the OptiTrack source against the Camera SDK; record real
    high-speed sessions for replay [Windows PC with the Camera SDK and a camera].
-3. Phase 4: gather real images (Open Images + own footage, including grayscale frames
+4. Phase 4: gather real images (Open Images + own footage, including grayscale frames
    from the OptiTrack cameras), train the custom detector, export ONNX, measure
-   per-class accuracy on real images [NVIDIA GPU machine; footage from step 2].
-4. Phase 6: multi-camera sync (SDK frame groups) [two or more cameras].
-5. Real two-machine test of frame streaming (bandwidth, drops) [second PC, wired link].
-6. Small fruit: tiled or ROI inference for blueberries/single grapes, decided on the
+   per-class accuracy on real images [NVIDIA GPU machine; footage from step 3].
+5. Phase 6: multi-camera sync (SDK frame groups) [two or more cameras].
+6. Real two-machine test of frame streaming (bandwidth, drops) [second PC, wired link].
+7. Small fruit: tiled or ROI inference for blueberries/single grapes, decided on the
    real scene [real footage].
-7. Phase 8: OSC output, saved video with overlays, runtime controls — only if needed
+8. Phase 8: OSC output, saved video with overlays, runtime controls — only if needed
    (open question 7: who consumes the output).
-8. Phase 7 (optional): multi-camera 3D [calibration; open question 2].
-9. Tracking, if real footage shows it matters: motion cues for identical-looking
-   same-class fruit crossing closely; box size between detections for fast-spinning
-   elongated fruit (banana).
+9. Phase 7 (optional): multi-camera 3D [calibration; open question 2].
+10. Tracking, if real footage shows it matters: motion cues for identical-looking
+    same-class fruit crossing closely; box size between detections for fast-spinning
+    elongated fruit (banana).
