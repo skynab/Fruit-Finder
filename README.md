@@ -54,7 +54,7 @@ tools\run.cmd -Source video:clips/apples.mp4 --tracks_csv=tracks.csv
 tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
 ```
 
-Options: `-Source`, `-Webcam`, `-Detector` (`yolox-s` (default), `yolox-nano`, `classical`,
+Options: `-Source`, `-Webcam`, `-Detector` (`yolox-s` (default), `yolox-nano`, `fruit` (our grey-capable model, once trained), `classical`,
 `oracle`, `none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
 (`vs-release`, `vs-debug`, or the Ninja presets `msvc-release`/`msvc-debug`), `-Rebuild`,
 `-NoBuild`, `-Test` (run the unit tests instead), `-Sync`; any other `--option` goes
@@ -442,6 +442,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--speed=X` | Playback speed for file sources (`0` = as fast as possible) |
 | `--loop` | Restart file sources at the end |
 | `--mono` | Start with mono on: detect and track on 8-bit grayscale, like an OptiTrack camera (works with `--async` too). Viewer: **Mono** slider or **m** key |
+| `--mono_detector=SPEC` | Detector for grayscale frames (same values as `--detector`), e.g. a grayscale-trained `dnn:config/models/fruit_yolox_tiny.yaml`; colour frames keep `--detector` |
 | `--record=DIR` | Record every frame into `DIR` (works in `--async` mode too) |
 | `--record_format=raw\|png` | `raw` (default): one `frames.bin`, fast enough for 500 fps; `png`: one image per frame, smaller but slow |
 | `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
@@ -497,6 +498,15 @@ grayscale camera: `classical` needs colour and finds nothing, and the COCO YOLOX
 lose most of their accuracy (on `tracking_crossing`, YOLOX-S finds no oranges in grayscale,
 fewer bananas and apples), which is what the grayscale-trained fruit model is for (see
 [training/README.md](training/README.md)). The status line shows `MONO` while it is on.
+
+`--mono_detector=SPEC` gives grayscale frames their own detector while colour frames keep
+`--detector`, so the **m** key switches models along with the pixels. `tools\run.cmd` adds
+`--mono_detector=dnn:config/models/fruit_yolox_tiny.yaml` by itself when
+`models\fruit_yolox_tiny.onnx` exists and the detector is a COCO model (YOLOX-S or Nano);
+pass `--mono_detector=none` to turn that off, or `-Detector fruit` to use the fruit model
+for colour too. That model is trained with half of its images turned grey (see
+[training/README.md](training/README.md)); it is also faster (416 px input, ≈ 60–80 ms per
+frame on the CPU against ≈ 300 ms for YOLOX-S), so the tracker gets corrected more often.
 
 **Target fps** asks the camera for the new rate (OpenCV webcams, OptiTrack cameras), but
 many webcams ignore the request or only offer a few fixed rates, so it reliably lowers the

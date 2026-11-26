@@ -10,6 +10,7 @@
 #include "fruitfinder/detection/detector_factory.hpp"
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/detection/fruit.hpp"
+#include "fruitfinder/detection/mono_switch_detector.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
 
@@ -387,4 +388,49 @@ TEST(DetectionFilter, SliderIndexMapping) {
     for (int i = 0; i <= kFruitClassCount; ++i) {
         EXPECT_EQ(fruitChoiceToIndex(fruitChoiceFromIndex(i)), i);
     }
+}
+
+namespace {
+
+/// Returns one detection of its class; supports one pixel format only.
+class FormatDetector final : public IDetector {
+public:
+    FormatDetector(FruitClass cls, PixelFormat fmt, std::string name)
+        : cls_(cls), fmt_(fmt), name_(std::move(name)) {}
+    std::vector<Detection> detect(const Frame&) override {
+        return {det(0, 0, 10, 10, cls_, 0.9f)};
+    }
+    [[nodiscard]] bool supports(PixelFormat f) const override { return f == fmt_; }
+    [[nodiscard]] std::string name() const override { return name_; }
+
+private:
+    FruitClass cls_;
+    PixelFormat fmt_;
+    std::string name_;
+};
+
+}  // namespace
+
+TEST(MonoSwitchDetector, GrayscaleFramesGoToTheMonoDetector) {
+    MonoSwitchDetector sw(
+        std::make_unique<FormatDetector>(FruitClass::Apple, PixelFormat::BGR8, "colour"),
+        std::make_unique<FormatDetector>(FruitClass::Banana, PixelFormat::Mono8, "grey"));
+    EXPECT_TRUE(sw.supports(PixelFormat::BGR8));
+    EXPECT_TRUE(sw.supports(PixelFormat::Mono8));
+
+    Frame colour;
+    colour.format = PixelFormat::BGR8;
+    Frame mono;
+    mono.format = PixelFormat::Mono8;
+    auto d = sw.detect(colour);
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].cls, FruitClass::Apple);
+    EXPECT_EQ(sw.name(), "colour");
+    d = sw.detect(mono);
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].cls, FruitClass::Banana);
+    EXPECT_EQ(sw.name(), "grey (mono)");
+    d = sw.detect(colour);  // switching back (the viewer's m key)
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].cls, FruitClass::Apple);
 }

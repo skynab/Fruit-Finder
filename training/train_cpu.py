@@ -16,6 +16,11 @@ dataset's val split). Good for checking a dataset before spending GPU time, and 
 
 --data is a COCO 2017-layout folder (merge_coco.py output). Writes last.pth (EMA weights,
 loadable by export_onnx.py) and log.jsonl to --out.
+
+Grayscale: the experiments turn a share of the training images grey (exp.gray_prob, see
+exps/fruit_aug.py; --gray-prob overrides it). --gray-val adds a second validation set, e.g.
+the same photos converted to grey, so each evaluation reports colour and grey accuracy;
+best.pth then keeps the checkpoint with the best mean of the two mAPs.
 """
 import argparse
 import contextlib
@@ -29,13 +34,19 @@ import warnings
 from pathlib import Path
 
 
-def evaluate(model, exp, batch, max_images=0):
+def evaluate(model, exp, batch, max_images=0, data_dir=None):
     import numpy as np
     import torch
     from pycocotools.cocoeval import COCOeval
     from yolox.utils import postprocess, xyxy2xywh
 
-    loader = exp.get_eval_loader(batch_size=batch, is_distributed=False)
+    saved_dir = exp.data_dir
+    if data_dir:
+        exp.data_dir = str(data_dir)
+    try:
+        loader = exp.get_eval_loader(batch_size=batch, is_distributed=False)
+    finally:
+        exp.data_dir = saved_dir
     ds = loader.dataset
     model.eval()
     dets, n, t0 = [], 0, time.time()
@@ -91,6 +102,10 @@ def main():
     p.add_argument("--init", help="checkpoint to start from (shape-mismatched layers skipped)")
     p.add_argument("--threads", type=int, default=0, help="PyTorch CPU threads (0 = default)")
     p.add_argument("--eval-only", action="store_true", help="evaluate --init on the val split and exit")
+    p.add_argument("--gray-prob", type=float, help="share of training images made grey "
+                   "(default: the experiment's gray_prob)")
+    p.add_argument("--gray-val", type=Path, help="second COCO folder whose val split is also "
+                   "evaluated (e.g. grey copies of the val photos)")
     p.add_argument("--keep-awake", action="store_true",
                    help="Windows: keep the PC from idle-sleeping while this runs (released on exit)")
     args = p.parse_args()
@@ -115,6 +130,8 @@ def main():
 
     exp = get_exp(args.exp)
     exp.data_num_workers = 0
+    if args.gray_prob is not None:
+        exp.gray_prob = args.gray_prob
     model = exp.get_model()
     if args.init:
         ck = torch.load(args.init, map_location="cpu", weights_only=True)
@@ -123,10 +140,15 @@ def main():
     if args.eval_only:
         if not args.init:
             sys.exit("--eval-only needs --init CHECKPOINT")
-        r = evaluate(model, exp, args.batch, args.eval_images)
-        print(f"mAP {r['mAP']:.3f}  AP50 {r['AP50']:.3f}  ({r['dets']} dets, {r['secs']:.0f} s)")
-        for k, v in r["per_class"].items():
-            print(f"  {k:12s} AP50 {v:.3f}")
+        sets = [("colour" if args.gray_val else "val", None)]
+        if args.gray_val:
+            sets.append(("grey", args.gray_val))
+        for label, d in sets:
+            r = evaluate(model, exp, args.batch, args.eval_images, d)
+            print(f"{label}: mAP {r['mAP']:.3f}  AP50 {r['AP50']:.3f}  "
+                  f"({r['dets']} dets, {r['secs']:.0f} s)")
+            for k, v in r["per_class"].items():
+                print(f"  {k:12s} AP50 {v:.3f}")
         return
     model.train()
     loader = exp.get_data_loader(batch_size=args.batch, is_distributed=False, no_aug=False)
@@ -142,8 +164,9 @@ def main():
         return 0.05 * base_lr + 0.95 * base_lr * 0.5 * (1 + math.cos(math.pi * f))
 
     print(f"{len(loader.dataset)} train images, batch {args.batch}, {args.steps} steps, "
-          f"lr {base_lr:.5f}, threads {torch.get_num_threads()}", flush=True)
-    t0, it, window = time.time(), iter(loader), []
+          f"lr {base_lr:.5f}, grey share {getattr(exp, 'gray_prob', 0.0):.2f}, "
+          f"threads {torch.get_num_threads()}", flush=True)
+    t0, it, window, best = time.time(), iter(loader), [], -1.0
     for i in range(args.steps):
         if i == no_aug_at:
             print("  mosaic off, L1 loss on", flush=True)
@@ -176,15 +199,29 @@ def main():
             torch.save({"model": ema.ema.state_dict(), "step": i + 1}, args.out / "last.pth")
             try:
                 r = evaluate(ema.ema, exp, args.batch, args.eval_images)
+                rg = (evaluate(ema.ema, exp, args.batch, args.eval_images, args.gray_val)
+                      if args.gray_val else None)
             except Exception:
                 import traceback
                 traceback.print_exc()
                 model.train()
                 continue
-            pc = "  ".join(f"{k} {v:.2f}" for k, v in r["per_class"].items())
-            print(f"  EVAL step {i + 1}: mAP {r['mAP']:.3f}  AP50 {r['AP50']:.3f}  "
-                  f"({r['dets']} dets, {r['secs']:.0f} s)\n    AP50 per class: {pc}", flush=True)
-            log.write(json.dumps({"step": i + 1, "eval": r}) + "\n"); log.flush()
+            for label, res in (("", r), ("grey ", rg)):
+                if res is None:
+                    continue
+                pc = "  ".join(f"{k} {v:.2f}" for k, v in res["per_class"].items())
+                print(f"  EVAL {label}step {i + 1}: mAP {res['mAP']:.3f}  AP50 {res['AP50']:.3f}  "
+                      f"({res['dets']} dets, {res['secs']:.0f} s)\n    AP50 per class: {pc}",
+                      flush=True)
+            entry = {"step": i + 1, "eval": r}
+            if rg is not None:
+                entry["eval_gray"] = rg
+            log.write(json.dumps(entry) + "\n"); log.flush()
+            score = r["mAP"] if rg is None else (r["mAP"] + rg["mAP"]) / 2
+            if score > best:
+                best = score
+                torch.save({"model": ema.ema.state_dict(), "step": i + 1}, args.out / "best.pth")
+                print(f"    best so far (score {score:.3f}): {args.out / 'best.pth'}", flush=True)
     print(f"Done in {(time.time() - t0) / 60:.1f} min; weights in {args.out / 'last.pth'}")
 
 

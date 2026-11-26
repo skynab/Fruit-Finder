@@ -9,8 +9,12 @@
 # from fruitfinder_dataset and/or training/merge_coco.py. Point FRUIT_DATA at it.
 
 import os
+import sys
 
 from yolox.exp import Exp as BaseExp
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fruit_aug import add_gray_aug  # noqa: E402
 
 # Must match FruitClass order (ids 1..10) and config/models/fruit_yolox_*.yaml.
 FRUIT_CLASSES = ("banana", "apple", "orange", "lemon", "grape", "blueberry", "strawberry",
@@ -33,13 +37,16 @@ class Exp(BaseExp):
         self.test_size = (640, 640)
         self.multiscale_range = 5
 
-        # Augmentation. The data already mixes colour and grayscale images; keep colour
+        # Augmentation. Part of the images are made grey (gray_prob below); keep colour
         # jitter moderate so grayscale (OptiTrack) frames stay in distribution.
         self.mosaic_prob = 1.0
         self.mixup_prob = 0.5
         self.hsv_prob = 0.5
         self.flip_prob = 0.5
         self.degrees = 15.0
+        # Share of training images made grey (NIR-like tone changes, see fruit_aug.py), so
+        # one model serves colour cameras and grayscale ones (OptiTrack, the viewer's Mono).
+        self.gray_prob = 0.5
 
         # Schedule
         self.max_epoch = 60
@@ -49,3 +56,7 @@ class Exp(BaseExp):
         self.save_history_ckpt = False
 
         self.exp_name = os.path.splitext(os.path.basename(__file__))[0]
+
+    def get_data_loader(self, batch_size, is_distributed, no_aug=False, cache_img=None):
+        loader = super().get_data_loader(batch_size, is_distributed, no_aug, cache_img)
+        return add_gray_aug(self, loader)

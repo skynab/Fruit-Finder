@@ -31,6 +31,7 @@ struct AppConfig {
 
     // Detection
     std::string detector = "none"; ///< none | classical | dnn:MODEL.yaml | MODEL.onnx
+    std::string mono_detector;     ///< detector for grayscale frames (empty = --detector)
     std::string catalog;           ///< fruit catalog YAML (empty = built-in)
     bool eval = false;             ///< synthetic: score detections/tracks against ground truth
     double oracle_noise = 0.0;     ///< --detector=oracle: box centre jitter, px

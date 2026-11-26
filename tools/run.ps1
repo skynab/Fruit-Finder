@@ -26,8 +26,12 @@
 
 .PARAMETER Detector
     yolox-s (default; COCO model: banana, apple, orange; downloaded on first use),
-    yolox-nano, classical (colour rules, all 10 classes but easily fooled), oracle, none,
-    or anything fruitfinder accepts (dnn:CONFIG.yaml, MODEL.onnx).
+    yolox-nano, fruit (our YOLOX-Tiny trained on all 10 classes in colour and grey:
+    models/fruit_yolox_tiny.onnx, see training/README.md), classical (colour rules, all 10
+    classes but easily fooled), oracle, none, or anything fruitfinder accepts
+    (dnn:CONFIG.yaml, MODEL.onnx). The COCO models only work in colour, so when
+    models/fruit_yolox_tiny.onnx exists, grayscale frames (viewer Mono / m key, --mono)
+    go to it instead (--mono_detector; pass --mono_detector=none to turn that off).
 
 .PARAMETER Webcam
     Shortcut for -Source webcam:0.
@@ -204,7 +208,13 @@ try {
     $detArg = switch ($Detector) {
         "yolox-s"    { "dnn:config/models/yolox_s_coco.yaml" }
         "yolox-nano" { "dnn:config/models/yolox_nano_coco.yaml" }
+        "fruit"      { "dnn:config/models/fruit_yolox_tiny.yaml" }
         default      { $Detector }
+    }
+    $fruitModel = "dnn:config/models/fruit_yolox_tiny.yaml"
+    $haveFruitModel = Test-Path "models\fruit_yolox_tiny.onnx"
+    if ($detArg -eq $fruitModel -and -not $haveFruitModel) {
+        throw "models\fruit_yolox_tiny.onnx not found: train and export it first (training/README.md)"
     }
     $needsCocoModels = $detArg -in @("dnn:config/models/yolox_s_coco.yaml", "dnn:config/models/yolox_nano_coco.yaml")
     if ($needsCocoModels -and -not ((Test-Path "models\yolox_s.onnx") -and (Test-Path "models\yolox_nano.onnx"))) {
@@ -222,6 +232,12 @@ try {
     $live = $Source -match '^(webcam|net|optitrack)'
     if ($live -and -not $Sync -and $detArg -ne "none" -and ($ExtraArgs -notcontains "--async")) {
         $runArgs += "--async"
+    }
+    # COCO models collapse on grayscale; hand grey frames to the grey-trained fruit model.
+    $userMonoDet = $ExtraArgs | Where-Object { $_ -like "--mono_detector*" }
+    if ($haveFruitModel -and -not $userMonoDet -and
+        $detArg -in @("dnn:config/models/yolox_s_coco.yaml", "dnn:config/models/yolox_nano_coco.yaml")) {
+        $runArgs += "--mono_detector=$fruitModel"
     }
     if ($Eval) { $runArgs += "--eval" }
     if ($Headless) { $runArgs += @("--headless", "--speed=0") }

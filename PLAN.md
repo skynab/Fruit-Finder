@@ -478,6 +478,13 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   Gives location only (class `unknown`); still fruit are invisible to it; touching fruit
   merge. Next: give its blobs a class (shape/size rules, or a small classifier on the crop
   run on the grayscale-trained model), and split merged blobs using the tracks.
+- **Grayscale training + mono detector (2026-11-25):** the experiments turn 50 % of training
+  images grey with NIR-like tone jitter (`training/exps/fruit_aug.py`); `train_cpu.py
+  --gray-val` reports colour and grey mAP side by side and keeps `best.pth`. An overnight CPU
+  fine-tune of the colour YOLOX-Tiny (`data/oi_gray_run`) exports to
+  `models/fruit_yolox_tiny.onnx`; results to be filled in. `--mono_detector=SPEC` sends Mono8
+  frames to a second detector (`MonoSwitchDetector`), and `tools\run.cmd` uses the fruit model
+  for grey frames automatically when it exists, so the viewer's Mono switch changes model too.
 
 ### Phase 5 — High-rate architecture
 - **Buffer pool + SPSC ring buffers:** preallocated frame buffers, no heap allocation in

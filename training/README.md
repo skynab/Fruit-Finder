@@ -150,6 +150,32 @@ the CPU); on the synthetic `fruit_mix` scene it finds orange, grape, banana and 
 not the synthetic strawberries, pineapples and watermelons, which look nothing like real ones —
 judge models on real images.
 
+### Grayscale
+
+Both experiments turn half of the training images grey (`gray_prob = 0.5`, applied after
+mosaic: OpenCV's BGR→grey, the same conversion as `fruitfinder --mono`, with random gamma,
+contrast, brightness and some sensor noise to stand in for NIR tone differences; see
+[exps/fruit_aug.py](exps/fruit_aug.py)). One model then serves colour and grayscale cameras.
+`train_cpu.py --gray-prob P` overrides the share. `--gray-val FOLDER` evaluates a second val
+split at every evaluation (grey copies of the same photos), and `best.pth` keeps the
+checkpoint with the best mean of the colour and grey mAP. Grey copies of the Open Images
+test photos for that are in `data/oi_cpu_gray` (made with `cv2.cvtColor(..., BGR2GRAY)`, same
+file names and annotations as the colour val split).
+
+Fine-tuning the colour CPU model with grey images (overnight on the dev PC, 9,000 steps,
+half the learning rate):
+
+```sh
+training/.venv/Scripts/python training/train_cpu.py --exp training/exps/fruit_yolox_tiny.py \
+  --data data/oi_cpu --gray-val data/oi_cpu_gray --out data/oi_gray_run \
+  --init data/oi_cpu_run2/last.pth --steps 9000 --lr-per-img 0.000078125 --eval-every 1500 --keep-awake
+training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_yolox_tiny.py \
+  --ckpt data/oi_gray_run/best.pth --out models/fruit_yolox_tiny.onnx
+```
+
+With `models/fruit_yolox_tiny.onnx` in place, `tools\run.cmd` sends grayscale frames to it
+(`--mono_detector`, see the main README's *Mono* section).
+
 ## 3. Export to ONNX and use it
 
 From the repository root:

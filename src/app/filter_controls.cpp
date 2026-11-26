@@ -87,8 +87,9 @@ bool applyMonoRequest(Viewer& viewer, bool& mono, std::optional<bool> want, bool
     logInfo(mono ? "Mono on: detecting and tracking on 8-bit grayscale, like an OptiTrack camera"
                  : "Mono off: back to the source's colour frames");
     if (mono && detector && !detector->supports(PixelFormat::Mono8)) {
-        logWarn(detector->name() + " needs colour frames and finds nothing on grayscale; try "
-                "--detector=dnn:config/models/yolox_s_coco.yaml (or your trained fruit model)");
+        logWarn(detector->name() + " needs colour frames and finds nothing on grayscale; add "
+                "--mono_detector=dnn:config/models/fruit_yolox_tiny.yaml (grayscale-trained, "
+                "see training/README.md)");
     }
     return true;
 }

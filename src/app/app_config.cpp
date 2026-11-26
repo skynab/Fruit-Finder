@@ -50,6 +50,7 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "speed", cfg.speed);
         readInto(root, "loop", cfg.loop);
         readInto(root, "detector", cfg.detector);
+        readInto(root, "mono_detector", cfg.mono_detector);
         readInto(root, "catalog", cfg.catalog);
         readInto(root, "eval", cfg.eval);
         readInto(root, "oracle_noise", cfg.oracle_noise);

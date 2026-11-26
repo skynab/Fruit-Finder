@@ -3,8 +3,12 @@
 #   python tools/train.py -f <Fruit-Finder>/training/exps/fruit_yolox_tiny.py -d 1 -b 32 --fp16
 
 import os
+import sys
 
 from yolox.exp import Exp as BaseExp
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fruit_aug import add_gray_aug  # noqa: E402
 
 FRUIT_CLASSES = ("banana", "apple", "orange", "lemon", "grape", "blueberry", "strawberry",
                  "pineapple", "watermelon", "pear")
@@ -27,6 +31,9 @@ class Exp(BaseExp):
         self.mixup_prob = 0.0
         self.hsv_prob = 0.5
         self.degrees = 15.0
+        # Share of training images made grey (NIR-like tone changes, see fruit_aug.py), so
+        # one model serves colour cameras and grayscale ones (OptiTrack, the viewer's Mono).
+        self.gray_prob = 0.5
 
         self.max_epoch = 80
         self.no_aug_epochs = 10
@@ -34,3 +41,7 @@ class Exp(BaseExp):
         self.save_history_ckpt = False
 
         self.exp_name = os.path.splitext(os.path.basename(__file__))[0]
+
+    def get_data_loader(self, batch_size, is_distributed, no_aug=False, cache_img=None):
+        loader = super().get_data_loader(batch_size, is_distributed, no_aug, cache_img)
+        return add_gray_aug(self, loader)
