@@ -209,6 +209,21 @@ The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) 
 cmake -P tools/download_models.cmake
 ```
 
+Our own trained models (`fruit_colour_tiny.onnx`, `fruit_yolox_tiny.onnx`, ...) are not
+downloadable from anywhere public. They move between computers as files attached to
+`models-*` releases of this repo, with checksums. You need the GitHub CLI, installed and
+logged in once per computer (`winget install GitHub.cli`, then `gh auth login`):
+
+```powershell
+.\tools\models.ps1 push    # upload models\*.onnx (except the YOLOX downloads) as a new release
+.\tools\models.ps1 pull    # download the newest models release into models\
+.\tools\models.ps1 list    # show the models releases
+```
+
+`pull -Tag models-YYYYMMDD-HHMM` gets an older release. `pull` keeps a local model that
+differs from the release unless you add `-Force`. `push -Files data\oi_gray_run\fruit_gray_tiny.onnx`
+uploads other files, and `push -Notes "..."` records what changed.
+
 With a synthetic source, `--eval` prints per-class precision/recall against the ground
 truth when the run ends, e.g.:
 
@@ -690,7 +705,7 @@ src/viz/               viewer window and overlays
 src/app/               the fruitfinder executable and its config
 config/                app config, fruit catalog, model configs, synthetic scenes
 models/                downloaded ONNX models (not in git)
-tools/                 helper scripts (model download, synthetic data, Python track receiver)
+tools/                 helper scripts (model download and sharing, synthetic data, Python track receiver)
 data/                  generated synthetic datasets (not in git)
 tests/                 GoogleTest unit tests
 ```
