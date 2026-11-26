@@ -91,6 +91,8 @@ def main():
     p.add_argument("--init", help="checkpoint to start from (shape-mismatched layers skipped)")
     p.add_argument("--threads", type=int, default=0, help="PyTorch CPU threads (0 = default)")
     p.add_argument("--eval-only", action="store_true", help="evaluate --init on the val split and exit")
+    p.add_argument("--keep-awake", action="store_true",
+                   help="Windows: keep the PC from idle-sleeping while this runs (released on exit)")
     args = p.parse_args()
 
     import torch
@@ -98,6 +100,10 @@ def main():
     from yolox.utils import ModelEMA
     from yolox.utils.checkpoint import load_ckpt
 
+    if args.keep_awake and os.name == "nt":
+        import ctypes  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: no idle sleep until this process ends
+        if ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001):
+            print("Keeping the PC awake until training ends", flush=True)
     os.environ["FRUIT_DATA"] = str(Path(args.data).resolve())
     warnings.filterwarnings("ignore", message=".*pin_memory.*")
     warnings.filterwarnings("ignore", message=".*torch.cuda.amp.*")

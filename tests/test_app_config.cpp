@@ -35,6 +35,7 @@ TEST(AppConfig, ShippedDefaultMatchesBuiltInDefaults) {
     EXPECT_EQ(loaded.only, def.only);
     EXPECT_EQ(loaded.max_fruit, def.max_fruit);
     EXPECT_DOUBLE_EQ(loaded.min_conf, def.min_conf);
+    EXPECT_EQ(loaded.axis_points, def.axis_points);
 }
 
 TEST(AppConfig, OnlyOverridesKeysPresent) {

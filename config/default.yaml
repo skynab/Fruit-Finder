@@ -100,3 +100,6 @@ max_fruit: 0
 # min_conf: ignore detections below this confidence, 0..1. Everything at or above it can
 # start and continue a track. Viewer slider "Min conf %".
 min_conf: 0.3
+# axis_points: for elongated fruit (banana), this many points along the centre line, tip to
+# tip, plus their angle, in the viewer and the CSV/JSON track output (2..8; 0 = off).
+axis_points: 4

@@ -146,6 +146,31 @@ void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const Tra
     }
 }
 
+void drawAxes(cv::Mat& bgr, const std::vector<Track>& tracks, const TrackAxisMap& axes,
+              const TrackFilter& filter) {
+    if (axes.empty()) {
+        return;
+    }
+    for (const Track* t : shownTracks(tracks, filter)) {
+        const auto a = axes.find(t->id);
+        if (a == axes.end() || a->second.points.size() < 2) {
+            continue;
+        }
+        const cv::Scalar c = idColor(static_cast<int>(t->id));
+        std::vector<cv::Point> pts;
+        for (const auto& p : a->second.points) {
+            pts.emplace_back(cvRound(p.x), cvRound(p.y));
+        }
+        cv::polylines(bgr, pts, false, cv::Scalar(0, 0, 0), 4, cv::LINE_AA);  // dark outline
+        cv::polylines(bgr, pts, false, c, 2, cv::LINE_AA);
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const int r = i == 0 ? 6 : 3;
+            cv::circle(bgr, pts[i], r + 1, cv::Scalar(0, 0, 0), cv::FILLED, cv::LINE_AA);
+            cv::circle(bgr, pts[i], r, c, cv::FILLED, cv::LINE_AA);
+        }
+    }
+}
+
 void drawStatusBar(cv::Mat& bgr, const std::string& text) {
     if (bgr.empty() || text.empty()) {
         return;

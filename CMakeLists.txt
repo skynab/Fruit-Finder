@@ -111,6 +111,7 @@ add_library(fruitfinder_detection
     src/detection/dnn_detector.cpp
     src/detection/eval.cpp
     src/detection/fruit.cpp
+    src/detection/fruit_shape.cpp
     src/detection/oracle_detector.cpp
     src/detection/synthetic_dataset.cpp)
 target_link_libraries(fruitfinder_detection
@@ -125,6 +126,7 @@ add_library(fruitfinder_tracking
     src/tracking/assignment.cpp
     src/tracking/kalman.cpp
     src/tracking/refine.cpp
+    src/tracking/track_axes.cpp
     src/tracking/track_eval.cpp
     src/tracking/tracker.cpp)
 target_link_libraries(fruitfinder_tracking

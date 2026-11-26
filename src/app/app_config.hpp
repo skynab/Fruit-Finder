@@ -65,6 +65,7 @@ struct AppConfig {
     std::string only;              ///< keep detections of this fruit class only ("" = all)
     int max_fruit = 0;             ///< track at most this many fruit, most confident first (0 = unlimited)
     double min_conf = 0.3;         ///< ignore detections below this confidence (0..1)
+    int axis_points = 4;           ///< points along elongated fruit (banana), tip to tip; 0 = off
 };
 
 /// Read values present in @p path into @p cfg. Returns false (and logs) on error.

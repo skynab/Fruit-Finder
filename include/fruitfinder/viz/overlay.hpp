@@ -11,6 +11,7 @@
 
 #include "fruitfinder/detection/detection.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
+#include "fruitfinder/tracking/track_axes.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
 
 namespace fruitfinder {
@@ -55,6 +56,11 @@ void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& 
 /// confidence) and the last @p trail_len centres.
 void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
                        const TrackFilter& filter = {}, size_t trail_len = 20);
+
+/// Centre-line points of the shown tracks (banana): a curve through them in the track's
+/// colour, the first point (tip 1) larger.
+void drawAxes(cv::Mat& bgr, const std::vector<Track>& tracks, const TrackAxisMap& axes,
+              const TrackFilter& filter = {});
 
 /// One line of text on a dark strip along the top edge.
 void drawStatusBar(cv::Mat& bgr, const std::string& text);

@@ -16,6 +16,7 @@
 #include "fruitfinder/core/frame.hpp"
 #include "fruitfinder/detection/fruit.hpp"
 #include "fruitfinder/platform/udp_socket.hpp"
+#include "fruitfinder/tracking/track_axes.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
 
 namespace fruitfinder {
@@ -32,6 +33,11 @@ struct TrackRecord {
     cv::Rect2f box;        ///< px, image coordinates (top-left origin)
     cv::Point2f velocity;  ///< px/s
     float confidence = 0.f;
+    /// Elongated fruit (banana): points along the centre line, tip to tip, and the angle
+    /// first -> last point in degrees (x right, y down). Empty when not available. In CSV
+    /// and JSON; not in the binary UDP format (its records have a fixed size).
+    std::vector<cv::Point2f> points;
+    float angle_deg = 0.f;
 };
 
 /// All output tracks for one frame.
@@ -42,8 +48,9 @@ struct TrackFrame {
     std::vector<TrackRecord> tracks;
 };
 
-/// Confirmed tracks of @p tracker at @p frame.
-[[nodiscard]] TrackFrame makeTrackFrame(const Frame& frame, const Tracker& tracker);
+/// Confirmed tracks of @p tracker at @p frame, with centre-line points from @p axes if given.
+[[nodiscard]] TrackFrame makeTrackFrame(const Frame& frame, const Tracker& tracker,
+                                        const TrackAxisMap* axes = nullptr);
 
 // ---------------------------------------------------------------------------
 // Binary wire format (UDP). Little-endian, one or more datagrams per frame, each at most
@@ -95,6 +102,8 @@ struct TrackPacket {
 //   {"frame":12,"t_ns":400000000,"width":1280,"height":1024,"tracks":[
 //     {"id":3,"class":"apple","state":"confirmed","x":100.25,"y":40.5,"w":30,"h":31,
 //      "vx":120.4,"vy":-3.1,"confidence":0.912}]}
+// Tracks with centre-line points (banana) add
+//   "angle_deg":-12.3,"points":[[x,y],[x,y],[x,y],[x,y]]
 // ---------------------------------------------------------------------------
 [[nodiscard]] std::string toJson(const TrackFrame& frame);
 
@@ -108,16 +117,18 @@ public:
     [[nodiscard]] virtual std::string describe() const = 0;
 };
 
-/// CSV, one row per track: frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence
+/// CSV, one row per track: frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence,
+/// angle_deg,p1x,p1y,...,pNx,pNy (N = @p num_points; empty cells when a track has no points).
 class CsvTrackSink final : public ITrackSink {
 public:
-    bool open(const std::filesystem::path& path);
+    bool open(const std::filesystem::path& path, int num_points = 4);
     void write(const TrackFrame& frame) override;
     [[nodiscard]] std::string describe() const override { return "CSV " + path_.string(); }
 
 private:
     std::ofstream out_;
     std::filesystem::path path_;
+    int num_points_ = 4;
 };
 
 /// JSON Lines: one toJson() object per frame and line.

@@ -14,6 +14,7 @@ add_executable(fruitfinder_tests
     test_stream.cpp
     test_synthetic.cpp
     test_pipeline.cpp
+    test_shape.cpp
     test_tracking.cpp
     test_viz.cpp)
 target_link_libraries(fruitfinder_tests PRIVATE

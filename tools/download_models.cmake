@@ -34,16 +34,19 @@ foreach(entry IN LISTS MODELS)
         message(STATUS "${name}: checksum mismatch, downloading again")
     endif()
 
+    # No SHOW_PROGRESS: it prints a line per percent (100 lines per file).
     message(STATUS "${name}: downloading (${license}) from ${url}")
     file(DOWNLOAD "${url}" "${dest}"
          EXPECTED_HASH SHA256=${sha}
-         SHOW_PROGRESS
          STATUS status)
     list(GET status 0 code)
     if(NOT code EQUAL 0)
         file(REMOVE "${dest}")
         message(FATAL_ERROR "${name}: download failed: ${status}")
     endif()
+    file(SIZE "${dest}" bytes)
+    math(EXPR mb "${bytes} / 1048576")
+    message(STATUS "${name}: done (${mb} MB, checksum OK)")
 endforeach()
 
 message(STATUS "Models are in ${MODELS_DIR}")

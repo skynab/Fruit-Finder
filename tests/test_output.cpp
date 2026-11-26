@@ -183,6 +183,43 @@ TEST(TrackJson, IsValidJsonWithAllFields) {
     EXPECT_DOUBLE_EQ(static_cast<double>(tracks[1]["vx"]), 0.0);
 }
 
+// Banana centre-line points: JSON "angle_deg" + "points", CSV columns; absent for others.
+TEST(TrackOutput, BananaPointsInJsonAndCsv) {
+    TrackFrame f = sampleFrame(2);  // track 1 banana, track 2 apple
+    f.tracks[0].points = {{10.f, 20.f}, {20.5f, 25.f}, {31.f, 25.f}, {40.f, 20.f}};
+    f.tracks[0].angle_deg = 0.f;
+
+    const std::string s = toJson(f);
+    cv::FileStorage fs(s, cv::FileStorage::READ | cv::FileStorage::MEMORY | cv::FileStorage::FORMAT_JSON);
+    ASSERT_TRUE(fs.isOpened()) << s;
+    const cv::FileNode pts = fs["tracks"][0]["points"];
+    ASSERT_TRUE(pts.isSeq());
+    ASSERT_EQ(pts.size(), 4u);
+    EXPECT_NEAR(static_cast<double>(pts[1][0]), 20.5, 1e-6);
+    EXPECT_NEAR(static_cast<double>(pts[3][1]), 20.0, 1e-6);
+    EXPECT_TRUE(fs["tracks"][0]["angle_deg"].isReal() || fs["tracks"][0]["angle_deg"].isInt());
+    EXPECT_TRUE(fs["tracks"][1]["points"].empty());  // apple: no points key
+
+    test::TempDir dir;
+    {
+        CsvTrackSink csv;
+        ASSERT_TRUE(csv.open(dir.path() / "t.csv", 4));
+        csv.write(f);
+    }
+    const std::string text = readFile(dir.path() / "t.csv");
+    EXPECT_NE(text.find(",0.875,0.0,10.0,20.0,20.5,25.0,31.0,25.0,40.0,20.0\n"), std::string::npos) << text;
+    EXPECT_NE(text.find(",0.875,,,,,,,,,\n"), std::string::npos) << text;
+
+    {
+        CsvTrackSink csv;  // axis points off: the original columns only
+        ASSERT_TRUE(csv.open(dir.path() / "t0.csv", 0));
+        csv.write(f);
+    }
+    const std::string plain = readFile(dir.path() / "t0.csv");
+    EXPECT_EQ(plain.rfind("frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n", 0), 0u);
+    EXPECT_NE(plain.find(",0.875\n"), std::string::npos);
+}
+
 TEST(TrackSinks, WriteCsvAndJsonLines) {
     const test::TempDir dir;
     {
@@ -198,9 +235,11 @@ TEST(TrackSinks, WriteCsvAndJsonLines) {
         outs.write(sampleFrame(1));
     }
     const std::string csv = readFile(dir.path() / "tracks.csv");
-    EXPECT_EQ(csv.rfind("frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n", 0), 0u);
+    EXPECT_EQ(csv.rfind("frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence,angle_deg,"
+                        "p1x,p1y,p2x,p2y,p3x,p3y,p4x,p4y\n", 0),
+              0u);
     EXPECT_NE(csv.find("123456789012,9876543210123,2,apple,confirmed,11.25,20.50,30.00,31.75,"
-                       "-120.50,3.25,0.875\n"),
+                       "-120.50,3.25,0.875,,,,,,,,,\n"),  // no points: empty cells
               std::string::npos);
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\n'), 4);  // header + 3 tracks
 

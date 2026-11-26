@@ -9,7 +9,7 @@
 
 namespace fruitfinder {
 
-TrackFrame makeTrackFrame(const Frame& frame, const Tracker& tracker) {
+TrackFrame makeTrackFrame(const Frame& frame, const Tracker& tracker, const TrackAxisMap* axes) {
     TrackFrame out;
     out.frame_id = frame.id;
     out.t_ns = frame.t_ns;
@@ -17,7 +17,14 @@ TrackFrame makeTrackFrame(const Frame& frame, const Tracker& tracker) {
     const auto active = tracker.activeTracks();
     out.tracks.reserve(active.size());
     for (const Track* t : active) {
-        out.tracks.push_back({t->id, t->cls, t->state, t->box, t->velocity, t->confidence});
+        TrackRecord r{t->id, t->cls, t->state, t->box, t->velocity, t->confidence, {}, 0.f};
+        if (axes) {
+            if (const auto a = axes->find(t->id); a != axes->end()) {
+                r.points = a->second.points;
+                r.angle_deg = a->second.angle_deg;
+            }
+        }
+        out.tracks.push_back(std::move(r));
     }
     return out;
 }
@@ -130,6 +137,15 @@ void appendTrackJson(std::string& s, const TrackRecord& t) {
         t.id, toString(t.cls), toString(t.state), finite(t.box.x), finite(t.box.y),
         finite(t.box.width), finite(t.box.height), finite(t.velocity.x), finite(t.velocity.y),
         finite(t.confidence));
+    if (!t.points.empty()) {
+        s.pop_back();  // reopen the object
+        s += cv::format(",\"angle_deg\":%.1f,\"points\":[", finite(t.angle_deg));
+        for (size_t i = 0; i < t.points.size(); ++i) {
+            s += cv::format("%s[%.1f,%.1f]", i ? "," : "", finite(t.points[i].x),
+                            finite(t.points[i].y));
+        }
+        s += "]}";
+    }
 }
 
 std::string jsonRange(const TrackFrame& f, size_t begin, size_t end, int part, int parts) {
@@ -160,25 +176,43 @@ std::string toJson(const TrackFrame& frame) {
 // ---------------------------------------------------------------------------
 // Sinks
 // ---------------------------------------------------------------------------
-bool CsvTrackSink::open(const std::filesystem::path& path) {
+bool CsvTrackSink::open(const std::filesystem::path& path, int num_points) {
     path_ = path;
+    num_points_ = std::max(0, num_points);
     out_.open(path, std::ios::out | std::ios::trunc);
     if (!out_) {
         logError("Could not write " + path.string());
         return false;
     }
-    out_ << "frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence\n";
+    out_ << "frame_id,t_ns,track_id,class,state,x,y,w,h,vx,vy,confidence";
+    if (num_points_ > 0) {
+        out_ << ",angle_deg";
+        for (int i = 1; i <= num_points_; ++i) {
+            out_ << ",p" << i << "x,p" << i << "y";
+        }
+    }
+    out_ << '\n';
     return true;
 }
 
 void CsvTrackSink::write(const TrackFrame& f) {
     for (const TrackRecord& t : f.tracks) {
-        out_ << cv::format("%llu,%lld,%u,%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f\n",
+        out_ << cv::format("%llu,%lld,%u,%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f",
                            static_cast<unsigned long long>(f.frame_id),
                            static_cast<long long>(f.t_ns), t.id, toString(t.cls),
                            toString(t.state), finite(t.box.x), finite(t.box.y),
                            finite(t.box.width), finite(t.box.height), finite(t.velocity.x),
                            finite(t.velocity.y), finite(t.confidence));
+        if (num_points_ > 0) {
+            const bool has = static_cast<int>(t.points.size()) == num_points_;
+            out_ << (has ? cv::format(",%.1f", finite(t.angle_deg)) : std::string(","));
+            for (int i = 0; i < num_points_; ++i) {
+                out_ << (has ? cv::format(",%.1f,%.1f", finite(t.points[static_cast<size_t>(i)].x),
+                                          finite(t.points[static_cast<size_t>(i)].y))
+                             : std::string(",,"));
+            }
+        }
+        out_ << '\n';
     }
 }
 

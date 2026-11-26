@@ -400,6 +400,8 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--max_fruit=N` | Track at most N fruit, the most confident ones (default `0` = unlimited, for an unknown number). Viewer: **Max fruit** slider (0–20) |
 | `--min_conf=X` | Ignore detections below confidence X, 0–1 (default `0.3`). Everything at or above it may start and continue a track. Lower it when real fruit is missed (e.g. dim light), raise it when false tracks appear. Viewer: **Min conf %** slider |
 
+| `--axis_points=N` | Bananas: N points (default 4; 2–8, 0 = off) along the fruit's centre line, tip to tip, plus their angle (`angle_deg`, first → last point). Drawn in the viewer (tip 1 larger) and written to `--tracks_csv` (`angle_deg,p1x,p1y,…`) and JSON (`"points":[[x,y],…]`); not in the binary UDP format. Found from the banana's pixels inside its box (yellow hue in colour, brightness threshold in grey); tip 1 stays on the same end from frame to frame |
+
 These three filters apply before the tracker, so track output (`--tracks_csv`, `--udp`, …)
 and `--eval` see only what passes. Each fruit's label in the viewer shows its confidence
 (the detector's score, smoothed over time). DNN models keep raw outputs down to 0.05, so

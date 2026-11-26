@@ -44,6 +44,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     // until the pipeline has finished.
     DetectionEvaluator det_eval;
     TrackingEvaluator track_eval;
+    TrackAxes output_axes(cfg.axis_points);  // tracking thread only
     const bool eval = cfg.eval && synthetic != nullptr;
     pipeline.setDetectionCallback([&](const Frame& f, const std::vector<Detection>& dets) {
         if (eval) {
@@ -60,7 +61,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
         }
         const auto active = tracker.activeTracks();
         if (!outputs.empty()) {
-            outputs.write(makeTrackFrame(f, tracker));
+            outputs.write(makeTrackFrame(f, tracker, &output_axes.update(f.image, tracker.tracks())));
         }
         if (eval) {
             std::vector<TrackOutput> out;
@@ -92,6 +93,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     bool full_view = cfg.view == "full";
     bool show_truth = true;
     TrailMap trails;
+    TrackAxes view_axes(cfg.axis_points);  // viewer thread only
     Pipeline::Snapshot snap;
     cv::Mat view;
     int64_t last_print = nowNs();
@@ -118,6 +120,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                 } else {
                     drawTracksMinimal(view, snap.tracks, trails, shown_filter);
                 }
+                drawAxes(view, snap.tracks, view_axes.update(f.image, snap.tracks), shown_filter);
                 if (overlay && !full_view) {
                     const PipelineStats s = pipeline.stats();
                     std::string status = source.describe() +

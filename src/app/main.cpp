@@ -91,6 +91,7 @@ constexpr const char* kKeys =
     "{only           |  | detect and track one fruit class only, e.g. apple (viewer: Fruit slider or c key)}"
     "{max_fruit      |  | track at most this many fruit, most confident first; 0 = unlimited (default)}"
     "{min_conf       |  | ignore detections below this confidence, 0..1 (default 0.3)}"
+    "{axis_points    |  | banana: points along the centre line, tip to tip (2..8, default 4; 0 = off)}"
     "{build_info     |  | print OpenCV build information (threading, SIMD, backends) and exit}";
 
 void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
@@ -137,6 +138,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("only")) c.only = a.get<std::string>("only");
     if (a.has("max_fruit")) c.max_fruit = a.get<int>("max_fruit");
     if (a.has("min_conf")) c.min_conf = a.get<double>("min_conf");
+    if (a.has("axis_points")) c.axis_points = a.get<int>("axis_points");
 }
 
 }  // namespace
@@ -296,12 +298,17 @@ int main(int argc, char** argv) {
         logError("Unknown --view '" + cfg.view + "' (use minimal or full)");
         return 2;
     }
+    if (cfg.axis_points != 0 && (cfg.axis_points < 2 || cfg.axis_points > 8)) {
+        logError("--axis_points must be 2..8 (or 0 = off)");
+        return 2;
+    }
+    TrackAxes axes(cfg.axis_points);
 
     // ---------------------------------------------------------------- track output
     TrackOutputs outputs;
     if (!cfg.tracks_csv.empty()) {
         auto sink = std::make_unique<CsvTrackSink>();
-        if (!sink->open(cfg.tracks_csv)) {
+        if (!sink->open(cfg.tracks_csv, cfg.axis_points)) {
             return 1;
         }
         outputs.add(std::move(sink));
@@ -521,10 +528,13 @@ int main(int argc, char** argv) {
                 track_ms = track_ms == 0.0 ? ms : 0.9 * track_ms + 0.1 * ms;
 
                 updateTrails(trails, tracker.tracks());
+                if (viewer || !outputs.empty()) {
+                    axes.update(frame.image, tracker.tracks());
+                }
 
                 const auto active = tracker.activeTracks();
                 if (!outputs.empty()) {
-                    outputs.write(makeTrackFrame(frame, tracker));
+                    outputs.write(makeTrackFrame(frame, tracker, &axes.current()));
                 }
                 if (cfg.eval) {
                     const auto truth = trackingTruthFromSynthetic(
@@ -572,6 +582,7 @@ int main(int argc, char** argv) {
                 } else {
                     drawTracksMinimal(view, tracker.tracks(), trails, shown_filter);
                 }
+                drawAxes(view, tracker.tracks(), axes.current(), shown_filter);
             } else if (detector) {
                 drawDetections(view, detections);
             }
