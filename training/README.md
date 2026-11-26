@@ -10,7 +10,8 @@ Everything here must stay permissively licensed (the product is commercial); see
 **Status:** the data tools are tested, and `smoke_test.py` runs the whole chain (data →
 training steps → ONNX → `fruitfinder`) on a CPU. A short CPU run on real Open Images
 photos (`train_cpu.py`, below) reached mAP 0.41 / AP50 0.57 on held-out photos in 90
-minutes. A full training run has not been done yet; in practice it needs an NVIDIA GPU
+minutes, and an overnight continuation 0.49 / 0.63; that model is `tools\run.cmd`'s default
+detector where it has been exported. A full training run has not been done yet; in practice it needs an NVIDIA GPU
 (CPU training of YOLOX-S to convergence would take days).
 
 ## 0. Set up and check the chain (any PC, ~15 minutes)
@@ -149,6 +150,20 @@ do much better. In `fruitfinder` the exported model decodes correctly (≈ 60 ms
 the CPU); on the synthetic `fruit_mix` scene it finds orange, grape, banana and apple well but
 not the synthetic strawberries, pineapples and watermelons, which look nothing like real ones —
 judge models on real images.
+
+Continuing from that checkpoint overnight (`--init data/oi_cpu_run/last.pth --steps 15000`,
+7.4 hours) reached **mAP 0.488, AP50 0.633**. AP50 per class: watermelon 0.82, apple 0.80,
+lemon 0.77, pear 0.75, pineapple 0.67, orange 0.59, grape 0.56, banana 0.52, strawberry
+0.19. Exported as `tools\run.cmd`'s default detector (used whenever the file exists; a fresh
+clone falls back to YOLOX-S):
+
+```sh
+training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_yolox_tiny.py \
+  --ckpt data/oi_cpu_run2/last.pth --out models/fruit_colour_tiny.onnx
+```
+
+It is a colour model ([config/models/fruit_colour_tiny.yaml](../config/models/fruit_colour_tiny.yaml));
+grayscale frames go to `fruit_yolox_tiny.yaml` when that model exists (below).
 
 ### Grayscale
 

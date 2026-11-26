@@ -25,13 +25,16 @@
     "replay:DIR", "net:HOST:PORT" or "optitrack". Default: the fruit-crossing test scene.
 
 .PARAMETER Detector
-    yolox-s (default; COCO model: banana, apple, orange; downloaded on first use),
-    yolox-nano, fruit (our YOLOX-Tiny trained on all 10 classes in colour and grey:
-    models/fruit_yolox_tiny.onnx, see training/README.md), classical (colour rules, all 10
-    classes but easily fooled), oracle, none, or anything fruitfinder accepts
-    (dnn:CONFIG.yaml, MODEL.onnx). The COCO models only work in colour, so when
-    models/fruit_yolox_tiny.onnx exists, grayscale frames (viewer Mono / m key, --mono)
-    go to it instead (--mono_detector; pass --mono_detector=none to turn that off).
+    auto (default): fruit-colour when models/fruit_colour_tiny.onnx exists, else yolox-s.
+    fruit-colour (our YOLOX-Tiny trained on the CPU on real colour photos, 9 classes:
+    models/fruit_colour_tiny.onnx, not downloadable, see training/README.md), yolox-s (COCO
+    model: banana, apple, orange; downloaded on first use), yolox-nano, fruit (our
+    YOLOX-Tiny trained on all 10 classes in colour and grey: models/fruit_yolox_tiny.onnx),
+    classical (colour rules, all 10 classes but easily fooled), oracle, none, or anything
+    fruitfinder accepts (dnn:CONFIG.yaml, MODEL.onnx). The colour-only models (COCO and
+    fruit-colour) lose most of their accuracy on grayscale, so when models/fruit_yolox_tiny.onnx
+    exists, grayscale frames (viewer Mono / m key, --mono) go to it instead
+    (--mono_detector; pass --mono_detector=none to turn that off).
 
 .PARAMETER Webcam
     Shortcut for -Source webcam:0.
@@ -64,11 +67,12 @@
 
 .EXAMPLE
     .\tools\run.ps1
-    Synthetic fruit crossing paths, YOLOX-S detector, tracker, viewer.
+    Synthetic fruit crossing paths, default detector (see -Detector), tracker, viewer.
 
 .EXAMPLE
     .\tools\run.ps1 -Webcam
-    Live webcam with the YOLOX-S model. Add -Detector classical for the colour-rule detector.
+    Live webcam with the default detector. Add -Detector yolox-s for the COCO model, or
+    -Detector classical for the colour-rule detector.
 
 .EXAMPLE
     .\tools\run.ps1 -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
@@ -88,7 +92,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Source = "synthetic:config/scenes/tracking_crossing.yaml",
-    [string]$Detector = "yolox-s",
+    [string]$Detector = "auto",
     [switch]$Webcam,
     [switch]$Eval,
     [switch]$Headless,
@@ -205,16 +209,27 @@ try {
     }
 
     # ---------------------------------------------------------------- detector
+    $colourFruitModel = "dnn:config/models/fruit_colour_tiny.yaml"
+    $haveColourFruitModel = Test-Path "models\fruit_colour_tiny.onnx"
+    if ($Detector -eq "auto") {
+        # Our own colour model sees all 9 trained fruit on real photos; it is not
+        # downloadable, so a fresh clone falls back to the COCO model.
+        $Detector = if ($haveColourFruitModel) { "fruit-colour" } else { "yolox-s" }
+    }
     $detArg = switch ($Detector) {
-        "yolox-s"    { "dnn:config/models/yolox_s_coco.yaml" }
-        "yolox-nano" { "dnn:config/models/yolox_nano_coco.yaml" }
-        "fruit"      { "dnn:config/models/fruit_yolox_tiny.yaml" }
-        default      { $Detector }
+        "yolox-s"      { "dnn:config/models/yolox_s_coco.yaml" }
+        "yolox-nano"   { "dnn:config/models/yolox_nano_coco.yaml" }
+        "fruit"        { "dnn:config/models/fruit_yolox_tiny.yaml" }
+        "fruit-colour" { $colourFruitModel }
+        default        { $Detector }
     }
     $fruitModel = "dnn:config/models/fruit_yolox_tiny.yaml"
     $haveFruitModel = Test-Path "models\fruit_yolox_tiny.onnx"
     if ($detArg -eq $fruitModel -and -not $haveFruitModel) {
         throw "models\fruit_yolox_tiny.onnx not found: train and export it first (training/README.md)"
+    }
+    if ($detArg -eq $colourFruitModel -and -not $haveColourFruitModel) {
+        throw "models\fruit_colour_tiny.onnx not found: train and export it first (training/README.md, 'No GPU yet')"
     }
     $needsCocoModels = $detArg -in @("dnn:config/models/yolox_s_coco.yaml", "dnn:config/models/yolox_nano_coco.yaml")
     if ($needsCocoModels -and -not ((Test-Path "models\yolox_s.onnx") -and (Test-Path "models\yolox_nano.onnx"))) {
@@ -233,10 +248,10 @@ try {
     if ($live -and -not $Sync -and $detArg -ne "none" -and ($ExtraArgs -notcontains "--async")) {
         $runArgs += "--async"
     }
-    # COCO models collapse on grayscale; hand grey frames to the grey-trained fruit model.
+    # Colour-only models collapse on grayscale; hand grey frames to the grey-trained fruit model.
     $userMonoDet = $ExtraArgs | Where-Object { $_ -like "--mono_detector*" }
     if ($haveFruitModel -and -not $userMonoDet -and
-        $detArg -in @("dnn:config/models/yolox_s_coco.yaml", "dnn:config/models/yolox_nano_coco.yaml")) {
+        $detArg -in @("dnn:config/models/yolox_s_coco.yaml", "dnn:config/models/yolox_nano_coco.yaml", $colourFruitModel)) {
         $runArgs += "--mono_detector=$fruitModel"
     }
     if ($Eval) { $runArgs += "--eval" }
