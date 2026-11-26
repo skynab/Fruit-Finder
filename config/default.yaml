@@ -94,3 +94,9 @@ view: "minimal"
 # only: detect and track one fruit class only (e.g. "apple"); "" = all. The viewer's Fruit
 # slider and the c key change it while running.
 only: ""
+# max_fruit: track at most this many fruit, the most confident ones (0 = unlimited, for an
+# unknown number). Viewer slider "Max fruit".
+max_fruit: 0
+# min_conf: ignore detections below this confidence, 0..1. Everything at or above it can
+# start and continue a track. Viewer slider "Min conf %".
+min_conf: 0.3

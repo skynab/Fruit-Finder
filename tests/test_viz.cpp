@@ -87,7 +87,34 @@ TEST(MinimalView, OnlyTheChosenClassIsDrawn) {
     const std::vector<Track> tracks = {apple, pear};
     TrailMap trails;
     cv::Mat img(240, 320, CV_8UC3, cv::Scalar::all(0));
-    drawTracksMinimal(img, tracks, trails, FruitClass::Pear);
+    drawTracksMinimal(img, tracks, trails, TrackFilter{FruitClass::Pear});
     EXPECT_EQ(cv::countNonZero(img(cv::Rect(10, 70, 60, 40)).reshape(1)), 0);   // apple box area
     EXPECT_GT(cv::countNonZero(img(cv::Rect(190, 70, 60, 40)).reshape(1)), 0);  // pear box area
+}
+
+// "Max fruit": the most confident confirmed tracks; 0 = unlimited.
+TEST(MinimalView, ShownTracksAreLimitedToTheMostConfident) {
+    std::vector<Track> tracks;
+    const float conf[] = {0.4f, 0.9f, 0.6f, 0.8f};
+    for (uint32_t i = 0; i < 4; ++i) {
+        tracks.push_back(makeTrack(i + 1, TrackState::Confirmed, 50.f * static_cast<float>(i), 0));
+        tracks.back().confidence = conf[i];
+    }
+    tracks.push_back(makeTrack(9, TrackState::Lost, 0, 100));  // never counted
+    tracks.back().confidence = 1.f;
+
+    const auto all = shownTracks(tracks, {});
+    ASSERT_EQ(all.size(), 4u);
+    EXPECT_EQ(all.front()->id, 2u);  // most confident first
+
+    const auto two = shownTracks(tracks, TrackFilter{std::nullopt, 2});
+    ASSERT_EQ(two.size(), 2u);
+    EXPECT_EQ(two[0]->id, 2u);
+    EXPECT_EQ(two[1]->id, 4u);
+
+    tracks[1].cls = FruitClass::Pear;  // class first, then the limit
+    const auto apples = shownTracks(tracks, TrackFilter{FruitClass::Apple, 2});
+    ASSERT_EQ(apples.size(), 2u);
+    EXPECT_EQ(apples[0]->id, 4u);
+    EXPECT_EQ(apples[1]->id, 3u);
 }

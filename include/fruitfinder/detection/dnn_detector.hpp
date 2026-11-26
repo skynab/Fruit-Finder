@@ -81,6 +81,9 @@ public:
 
     [[nodiscard]] const DnnConfig& config() const { return cfg_; }
 
+    /// Score below which raw outputs are discarded (the config's score_threshold).
+    void setScoreThreshold(float score) { cfg_.score_threshold = score; }
+
 private:
     DnnConfig cfg_;
     cv::dnn::Net net_;

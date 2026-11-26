@@ -4,7 +4,7 @@
 
 #include <opencv2/core.hpp>
 
-#include "fruitfinder/detection/class_filter.hpp"
+#include "fruitfinder/detection/detection_filter.hpp"
 #include "fruitfinder/detection/classical_detector.hpp"
 #include "fruitfinder/detection/detection.hpp"
 #include "fruitfinder/detection/detector_factory.hpp"
@@ -307,14 +307,14 @@ TEST(DetectorFactory, ParsesSpecs) {
 
 namespace {
 
-/// Returns a fixed list of detections, one per class given.
+/// Returns a fixed list of detections: one per (class, score) pair given.
 class FixedDetector final : public IDetector {
 public:
-    explicit FixedDetector(std::vector<FruitClass> classes) : classes_(std::move(classes)) {}
+    explicit FixedDetector(std::vector<std::pair<FruitClass, float>> dets) : dets_(std::move(dets)) {}
     std::vector<Detection> detect(const Frame&) override {
         std::vector<Detection> out;
-        for (FruitClass c : classes_) {
-            out.push_back({cv::Rect2f(0, 0, 10, 10), c, 0.9f});
+        for (const auto& [c, s] : dets_) {
+            out.push_back({cv::Rect2f(0, 0, 10, 10), c, s});
         }
         return out;
     }
@@ -322,30 +322,64 @@ public:
     std::string name() const override { return "fixed"; }
 
 private:
-    std::vector<FruitClass> classes_;
+    std::vector<std::pair<FruitClass, float>> dets_;
 };
+
+DetectionFilter makeFilter() {
+    return DetectionFilter(std::make_unique<FixedDetector>(std::vector<std::pair<FruitClass, float>>{
+        {FruitClass::Apple, 0.9f}, {FruitClass::Banana, 0.4f}, {FruitClass::Apple, 0.6f},
+        {FruitClass::Pear, 0.2f}, {FruitClass::Apple, 0.35f}}));
+}
 
 }  // namespace
 
-TEST(ClassFilter, PassesAllOrOneClassAndCanChange) {
-    ClassFilterDetector f(std::make_unique<FixedDetector>(std::vector<FruitClass>{
-        FruitClass::Apple, FruitClass::Banana, FruitClass::Apple, FruitClass::Pear}));
-    const Frame frame;
-    EXPECT_EQ(f.detect(frame).size(), 4u);
+TEST(DetectionFilter, PassesAllByDefault) {
+    DetectionFilter f = makeFilter();
+    EXPECT_EQ(f.detect(Frame{}).size(), 5u);
     EXPECT_EQ(f.name(), "fixed");
-
-    f.setOnly(FruitClass::Apple);
-    auto dets = f.detect(frame);
-    ASSERT_EQ(dets.size(), 2u);
-    for (const auto& d : dets) EXPECT_EQ(d.cls, FruitClass::Apple);
-
-    f.setOnly(FruitClass::Grape);
-    EXPECT_TRUE(f.detect(frame).empty());
-    f.setOnly(std::nullopt);
-    EXPECT_EQ(f.detect(frame).size(), 4u);
 }
 
-TEST(ClassFilter, SliderIndexMapping) {
+TEST(DetectionFilter, OneClassAndCanChange) {
+    DetectionFilter f = makeFilter();
+    f.setOnly(FruitClass::Apple);
+    auto dets = f.detect(Frame{});
+    ASSERT_EQ(dets.size(), 3u);
+    for (const auto& d : dets) EXPECT_EQ(d.cls, FruitClass::Apple);
+    f.setOnly(FruitClass::Grape);
+    EXPECT_TRUE(f.detect(Frame{}).empty());
+    f.setOnly(std::nullopt);
+    EXPECT_EQ(f.detect(Frame{}).size(), 5u);
+}
+
+TEST(DetectionFilter, ConfidenceCutoff) {
+    DetectionFilter f = makeFilter();
+    f.setMinScore(0.4f);  // inclusive
+    auto dets = f.detect(Frame{});
+    ASSERT_EQ(dets.size(), 3u);
+    for (const auto& d : dets) EXPECT_GE(d.score, 0.4f);
+    f.setMinScore(2.f);  // clamped to 1
+    EXPECT_FLOAT_EQ(f.minScore(), 1.f);
+    EXPECT_TRUE(f.detect(Frame{}).empty());
+}
+
+TEST(DetectionFilter, MaxCountKeepsTheMostConfident) {
+    DetectionFilter f = makeFilter();
+    f.setMaxCount(2);
+    auto dets = f.detect(Frame{});
+    ASSERT_EQ(dets.size(), 2u);
+    EXPECT_FLOAT_EQ(dets[0].score, 0.9f);
+    EXPECT_FLOAT_EQ(dets[1].score, 0.6f);
+
+    f.setOnly(FruitClass::Apple);  // the limit applies after the class and cutoff
+    f.setMinScore(0.5f);
+    f.setMaxCount(5);
+    EXPECT_EQ(f.detect(Frame{}).size(), 2u);
+    f.setMaxCount(0);  // unlimited
+    f.setMinScore(0.f);
+    EXPECT_EQ(f.detect(Frame{}).size(), 3u);
+}
+
+TEST(DetectionFilter, SliderIndexMapping) {
     EXPECT_FALSE(fruitChoiceFromIndex(0).has_value());
     EXPECT_EQ(fruitChoiceFromIndex(1), FruitClass::Banana);
     EXPECT_EQ(fruitChoiceFromIndex(kFruitClassCount), FruitClass::Pear);

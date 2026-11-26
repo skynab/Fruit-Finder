@@ -33,6 +33,8 @@ TEST(AppConfig, ShippedDefaultMatchesBuiltInDefaults) {
     EXPECT_EQ(loaded.headless, def.headless);
     EXPECT_EQ(loaded.view, def.view);
     EXPECT_EQ(loaded.only, def.only);
+    EXPECT_EQ(loaded.max_fruit, def.max_fruit);
+    EXPECT_DOUBLE_EQ(loaded.min_conf, def.min_conf);
 }
 
 TEST(AppConfig, OnlyOverridesKeysPresent) {

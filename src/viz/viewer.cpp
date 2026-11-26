@@ -1,8 +1,8 @@
 #include "fruitfinder/viz/viewer.hpp"
 
-#include <opencv2/highgui.hpp>
+#include <algorithm>
 
-#include "fruitfinder/detection/fruit.hpp"
+#include <opencv2/highgui.hpp>
 
 namespace fruitfinder {
 
@@ -76,26 +76,26 @@ ViewerCommand Viewer::poll(int wait_ms) {
     }
 }
 
-void Viewer::addFruitSelector(int initial) {
-    cv::createTrackbar("Fruit", title_, nullptr, kFruitClassCount);
-    cv::setTrackbarPos("Fruit", title_, initial);
-    has_fruit_selector_ = true;
+void Viewer::addSlider(const std::string& name, int max, int initial) {
+    cv::createTrackbar(name, title_, nullptr, max);
+    cv::setTrackbarPos(name, title_, initial);
+    sliders_.push_back(name);
 }
 
-int Viewer::fruitSelection() const {
-    if (!has_fruit_selector_) {
+int Viewer::slider(const std::string& name) const {
+    if (std::find(sliders_.begin(), sliders_.end(), name) == sliders_.end()) {
         return -1;
     }
     try {
-        return cv::getTrackbarPos("Fruit", title_);
+        return cv::getTrackbarPos(name, title_);
     } catch (const cv::Exception&) {
         return -1;  // window closed
     }
 }
 
-void Viewer::setFruitSelection(int index) {
-    if (has_fruit_selector_) {
-        cv::setTrackbarPos("Fruit", title_, index);
+void Viewer::setSlider(const std::string& name, int value) {
+    if (std::find(sliders_.begin(), sliders_.end(), name) != sliders_.end()) {
+        cv::setTrackbarPos(name, title_, value);
     }
 }
 

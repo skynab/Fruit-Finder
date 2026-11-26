@@ -210,9 +210,13 @@ export are described in [training/README.md](training/README.md).
 
 `--track` follows detections over time: a Kalman filter per fruit (constant velocity,
 with manoeuvre detection for bounces and catches), Hungarian assignment with IoU and
-distance gating, ByteTrack-style use of low-confidence detections, and class voting.
+distance gating, and class voting. In the app, `--min_conf` is the one confidence gate:
+every detection at or above it may start or extend a track (the tracker's ByteTrack-style
+high/low score bands are still there for library use and the benchmarks). With the oracle
+detector's false positives (scores 0.2–0.6), 0.5 scores better than 0.3; with real fruit
+in dim light YOLOX-S can stay around 0.2–0.4, so pick the cutoff for the scene.
 All timing settings are in seconds, so the tracker behaves the same at 30 and 500 fps.
-The viewer shows track ids, trails and velocity arrows (see *Track output* below for
+The viewer shows track ids, confidence and trails (see *Track output* below for
 files and streaming). With `--eval` on a synthetic source it also prints MOTA, IDF1,
 ID switches and centre error.
 
@@ -379,7 +383,14 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--frames=N` | Stop after N frames |
 | `--headless` | No window; prints progress once a second |
 | `--view=minimal\|full` | Viewer style at start (default `minimal`); the **v** key switches |
-| `--only=CLASS` | Detect and track one fruit class only, e.g. `--only=apple` (default: all). Applies before the tracker, so track output and `--eval` see only that class too. In the viewer the **Fruit** slider or the **c** key changes it while running |
+| `--only=CLASS` | Detect and track one fruit class only, e.g. `--only=apple` (default: all). Viewer: **Fruit** slider or **c** key |
+| `--max_fruit=N` | Track at most N fruit, the most confident ones (default `0` = unlimited, for an unknown number). Viewer: **Max fruit** slider (0–20) |
+| `--min_conf=X` | Ignore detections below confidence X, 0–1 (default `0.3`). Everything at or above it may start and continue a track. Lower it when real fruit is missed (e.g. dim light), raise it when false tracks appear. Viewer: **Min conf %** slider |
+
+These three filters apply before the tracker, so track output (`--tracks_csv`, `--udp`, …)
+and `--eval` see only what passes. Each fruit's label in the viewer shows its confidence
+(the detector's score, smoothed over time). DNN models keep raw outputs down to 0.05, so
+the cutoff can go below the `score_threshold` in their config.
 
 ### Viewer keys
 
@@ -393,7 +404,16 @@ Micro-benchmarks and a deterministic latency simulation:
 | **r** | start / stop recording |
 | **s** | save a snapshot PNG |
 | **v** | switch view: *minimal* (default: confirmed fruit with box, centre, id and a short trail; one status line) / *full* (lost tracks too, velocity arrows, info panel) |
-| **c** | next fruit to track: all → banana → apple → … → pear → all (same as the **Fruit** slider at the top of the window: 0 = all, 1 banana, 2 apple, 3 orange, 4 lemon, 5 grape, 6 blueberry, 7 strawberry, 8 pineapple, 9 watermelon, 10 pear; the status line shows the name) |
+| **c** | next fruit to track: all → banana → apple → … → pear → all (same as the **Fruit** slider) |
+
+Sliders at the top of the window (OpenCV windows have no dropdowns; the status line spells
+out the current choice, e.g. `2 apple (max 3) | conf >= 30%`):
+
+| Slider | Values |
+|---|---|
+| **Fruit** | 0 = all, 1 banana, 2 apple, 3 orange, 4 lemon, 5 grape, 6 blueberry, 7 strawberry, 8 pineapple, 9 watermelon, 10 pear |
+| **Max fruit** | 0 = unlimited, 1–20 = track at most this many (the most confident) |
+| **Min conf %** | confidence cutoff, 0–100 |
 | **o** | toggle the status line / info panel |
 | **g** | toggle ground-truth boxes (synthetic sources) |
 | **h** | print key help |

@@ -104,7 +104,7 @@ endif()
 # Detection (fruit classes, classical + DNN detectors, evaluation)
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_detection
-    src/detection/class_filter.cpp
+    src/detection/detection_filter.cpp
     src/detection/classical_detector.cpp
     src/detection/detection.cpp
     src/detection/detector_factory.cpp
@@ -165,6 +165,7 @@ target_link_libraries(fruitfinder_viz
 add_executable(fruitfinder
     src/app/main.cpp
     src/app/app_config.cpp
+    src/app/filter_controls.cpp
     src/app/run_async.cpp)
 target_link_libraries(fruitfinder PRIVATE
     fruitfinder_core

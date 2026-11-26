@@ -1,5 +1,7 @@
 #include "run_async.hpp"
 
+#include "filter_controls.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -14,7 +16,7 @@
 
 #include "fruitfinder/core/clock.hpp"
 #include "fruitfinder/core/log.hpp"
-#include "fruitfinder/detection/class_filter.hpp"
+#include "fruitfinder/detection/detection_filter.hpp"
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/pipeline/pipeline.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
@@ -31,6 +33,9 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     pc.drop_when_full = source.isLive();  // files: lossless, so results are reproducible
     pc.max_detect_hz = cfg.detect_hz;
     pc.tracker.appearance.enabled = cfg.appearance;
+    if (dynamic_cast<DetectionFilter*>(&detector)) {
+        useFilterCutoff(pc.tracker);
+    }
     pc.max_frames = cfg.frames;
 
     Pipeline pipeline(source, &detector, pc);
@@ -76,11 +81,11 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     logInfo("Async pipeline running: capture -> tracking (template refinement) | detector thread");
 
     std::unique_ptr<Viewer> viewer;
-    auto* class_filter = dynamic_cast<ClassFilterDetector*>(&detector);
+    auto* filter = dynamic_cast<DetectionFilter*>(&detector);
     if (!cfg.headless) {
         viewer = std::make_unique<Viewer>("Fruit-Finder (async)");
-        if (class_filter) {
-            viewer->addFruitSelector(fruitChoiceToIndex(class_filter->only()));
+        if (filter) {
+            addFilterSliders(*viewer, *filter);
         }
     }
     bool overlay = true;
@@ -105,32 +110,23 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                 if (synthetic && show_truth) {
                     drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(f.t_ns)));
                 }
-                std::optional<FruitClass> only;
-                if (class_filter) {
-                    only = class_filter->only();
-                    const int sel = viewer->fruitSelection();
-                    if (sel >= 0 && fruitChoiceFromIndex(sel) != only) {
-                        only = fruitChoiceFromIndex(sel);
-                        class_filter->setOnly(only);
-                    }
-                }
+                const TrackFilter shown_filter =
+                    filter ? syncFilterSliders(*viewer, *filter) : TrackFilter{};
                 updateTrails(trails, snap.tracks);
                 if (full_view) {
-                    drawTracks(view, snap.tracks, trails, only);
+                    drawTracks(view, snap.tracks, trails, shown_filter);
                 } else {
-                    drawTracksMinimal(view, snap.tracks, trails, only);
+                    drawTracksMinimal(view, snap.tracks, trails, shown_filter);
                 }
                 if (overlay && !full_view) {
                     const PipelineStats s = pipeline.stats();
-                    const auto confirmed = std::count_if(
-                        snap.tracks.begin(), snap.tracks.end(), [&](const Track& t) {
-                            return t.state == TrackState::Confirmed && (!only || t.cls == *only);
-                        });
-                    drawStatusBar(view, source.describe() +
-                                            cv::format(" | %.0f fps | %s %.1f Hz | %lld %s | c: fruit v: details",
-                                                       s.process_fps, detector.name().c_str(),
-                                                       s.detector_hz, static_cast<long long>(confirmed),
-                                                       only ? toString(*only) : "fruit"));
+                    std::string status = source.describe() +
+                                         cv::format(" | %.0f fps | %s %.1f Hz", s.process_fps,
+                                                    detector.name().c_str(), s.detector_hz);
+                    if (filter) {
+                        status += " | " + filterStatus(*filter, shownTracks(snap.tracks, shown_filter).size());
+                    }
+                    drawStatusBar(view, status + (filter ? " | c: fruit v: details" : " | v: details"));
                 } else if (overlay) {
                     const PipelineStats s = pipeline.stats();
                     drawInfoPanel(
@@ -155,11 +151,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
             }
             if (cmd == ViewerCommand::ToggleOverlay) overlay = !overlay;
             if (cmd == ViewerCommand::ToggleView) full_view = !full_view;
-            if (cmd == ViewerCommand::NextFruit && class_filter) {
-                const int next = (fruitChoiceToIndex(class_filter->only()) + 1) % (kFruitClassCount + 1);
-                class_filter->setOnly(fruitChoiceFromIndex(next));
-                viewer->setFruitSelection(next);
-            }
+            if (cmd == ViewerCommand::NextFruit && filter) cycleFruit(*viewer, *filter);
             if (cmd == ViewerCommand::ToggleGroundTruth) show_truth = !show_truth;
             if (cmd == ViewerCommand::Help) std::printf("%s", viewerHelpText());
         } else {

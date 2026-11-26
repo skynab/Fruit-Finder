@@ -75,6 +75,8 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "headless", cfg.headless);
         readInto(root, "view", cfg.view);
         readInto(root, "only", cfg.only);
+        readInto(root, "max_fruit", cfg.max_fruit);
+        readInto(root, "min_conf", cfg.min_conf);
         return true;
     } catch (const cv::Exception& e) {
         logError("Could not parse config file " + path.string() + ": " + e.what());

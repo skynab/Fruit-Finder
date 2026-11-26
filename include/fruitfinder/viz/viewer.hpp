@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <opencv2/core.hpp>
 
@@ -45,17 +46,16 @@ public:
     /// False once the user closed the window.
     [[nodiscard]] bool isOpen() const;
 
-    /// Adds a "Fruit" slider to the window: 0 = all, 1..kFruitClassCount = one class each
-    /// (see fruitChoiceFromIndex). OpenCV windows have no dropdown; the status line shows
-    /// the chosen name.
-    void addFruitSelector(int initial);
-    /// Slider position, or -1 when there is no selector.
-    [[nodiscard]] int fruitSelection() const;
-    void setFruitSelection(int index);
+    /// Adds a slider (0..@p max) above the image. OpenCV windows have no dropdowns or text
+    /// boxes, so choices are sliders; the status line shows what each value means.
+    void addSlider(const std::string& name, int max, int initial);
+    /// Slider position, or -1 when there is no such slider (or the window is gone).
+    [[nodiscard]] int slider(const std::string& name) const;
+    void setSlider(const std::string& name, int value);
 
 private:
     std::string title_;
-    bool has_fruit_selector_ = false;
+    std::vector<std::string> sliders_;
 };
 
 }  // namespace fruitfinder

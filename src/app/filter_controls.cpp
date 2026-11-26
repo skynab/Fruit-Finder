@@ -1,0 +1,71 @@
+#include "filter_controls.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include <opencv2/core.hpp>
+
+#include "fruitfinder/core/log.hpp"
+
+namespace fruitfinder {
+
+namespace {
+
+constexpr const char* kFruit = "Fruit";
+constexpr const char* kMax = "Max fruit";
+constexpr const char* kConf = "Min conf %";
+
+int confPercent(float score) { return static_cast<int>(std::lround(score * 100.f)); }
+
+}  // namespace
+
+void addFilterSliders(Viewer& viewer, const DetectionFilter& filter) {
+    viewer.addSlider(kFruit, kFruitClassCount, fruitChoiceToIndex(filter.only()));
+    viewer.addSlider(kMax, kMaxFruitSlider, std::min(filter.maxCount(), kMaxFruitSlider));
+    viewer.addSlider(kConf, 100, confPercent(filter.minScore()));
+}
+
+TrackFilter syncFilterSliders(Viewer& viewer, DetectionFilter& filter) {
+    if (const int fruit = viewer.slider(kFruit); fruit >= 0) {
+        const auto only = fruitChoiceFromIndex(fruit);
+        if (only != filter.only()) {
+            filter.setOnly(only);
+        }
+    }
+    // A --max_fruit above the slider's range stays as given until the slider is moved.
+    if (const int max = viewer.slider(kMax);
+        max >= 0 && max != std::min(filter.maxCount(), kMaxFruitSlider)) {
+        filter.setMaxCount(max);
+    }
+    if (const int conf = viewer.slider(kConf); conf >= 0 && conf != confPercent(filter.minScore())) {
+        filter.setMinScore(static_cast<float>(conf) / 100.f);
+    }
+    return {filter.only(), filter.maxCount()};
+}
+
+void cycleFruit(Viewer& viewer, DetectionFilter& filter) {
+    const int next = (fruitChoiceToIndex(filter.only()) + 1) % (kFruitClassCount + 1);
+    filter.setOnly(fruitChoiceFromIndex(next));
+    viewer.setSlider(kFruit, next);
+    logInfo(std::string("Tracking ") +
+            (next == 0 ? "all fruit" : toString(*fruitChoiceFromIndex(next))));
+}
+
+std::string filterDescription(const DetectionFilter& filter) {
+    const auto only = filter.only();
+    return cv::format("%s, min conf %d%%, ", only ? toString(*only) : "all fruit",
+                      confPercent(filter.minScore())) +
+           (filter.maxCount() > 0 ? cv::format("at most %d", filter.maxCount())
+                                  : std::string("no limit"));
+}
+
+std::string filterStatus(const DetectionFilter& filter, size_t shown) {
+    const auto only = filter.only();
+    std::string s = cv::format("%zu %s", shown, only ? toString(*only) : "fruit");
+    if (filter.maxCount() > 0) {
+        s += cv::format(" (max %d)", filter.maxCount());
+    }
+    return s + cv::format(" | conf >= %d%%", confPercent(filter.minScore()));
+}
+
+}  // namespace fruitfinder

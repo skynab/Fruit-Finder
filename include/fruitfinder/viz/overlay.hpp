@@ -35,16 +35,26 @@ using TrailMap = std::unordered_map<uint32_t, std::deque<cv::Point2f>>;
 /// drift never draws a streak across the image.
 void updateTrails(TrailMap& trails, const std::vector<Track>& tracks, size_t max_len = 60);
 
-/// Full (debug) view: confirmed tracks (box + "#id class"), lost tracks (thin, grey),
-/// velocity arrows and centre trails. With @p only set, tracks of other classes are skipped
-/// (they would otherwise linger until they time out after the class choice changed).
-void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
-                std::optional<FruitClass> only = std::nullopt);
+/// Which tracks to show. The detection filter already limits what the tracker sees; this
+/// also hides tracks that predate a change of choice (they would linger until timeout).
+struct TrackFilter {
+    std::optional<FruitClass> only;  ///< nullopt = all classes
+    int max_count = 0;               ///< show at most this many (most confident); 0 = unlimited
+};
 
-/// Minimal view: confirmed tracks only — box, centre dot, "#id class" and the last
-/// @p trail_len centres. @p only as for drawTracks.
+/// The confirmed tracks that pass @p filter, most confident first.
+[[nodiscard]] std::vector<const Track*> shownTracks(const std::vector<Track>& tracks,
+                                                    const TrackFilter& filter);
+
+/// Full (debug) view: confirmed tracks (box + "#id class confidence"), lost tracks (thin,
+/// grey, of the chosen class), velocity arrows and centre trails.
+void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
+                const TrackFilter& filter = {});
+
+/// Minimal view: shownTracks() only — box, centre dot, "#id class NN%" (smoothed detector
+/// confidence) and the last @p trail_len centres.
 void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
-                       std::optional<FruitClass> only = std::nullopt, size_t trail_len = 20);
+                       const TrackFilter& filter = {}, size_t trail_len = 20);
 
 /// One line of text on a dark strip along the top edge.
 void drawStatusBar(cv::Mat& bgr, const std::string& text);

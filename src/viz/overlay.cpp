@@ -94,14 +94,27 @@ void updateTrails(TrailMap& trails, const std::vector<Track>& tracks, size_t max
     trails = std::move(next);
 }
 
+std::vector<const Track*> shownTracks(const std::vector<Track>& tracks, const TrackFilter& filter) {
+    std::vector<const Track*> out;
+    for (const Track& t : tracks) {
+        if (t.state == TrackState::Confirmed && (!filter.only || t.cls == *filter.only)) {
+            out.push_back(&t);
+        }
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const Track* a, const Track* b) { return a->confidence > b->confidence; });
+    if (filter.max_count > 0 && out.size() > static_cast<size_t>(filter.max_count)) {
+        out.resize(static_cast<size_t>(filter.max_count));
+    }
+    return out;
+}
+
 void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
-                       std::optional<FruitClass> only, size_t trail_len) {
+                       const TrackFilter& filter, size_t trail_len) {
     constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
     constexpr double kScale = 0.55;
-    for (const Track& t : tracks) {
-        if (t.state != TrackState::Confirmed || (only && t.cls != *only)) {
-            continue;
-        }
+    for (const Track* tp : shownTracks(tracks, filter)) {
+        const Track& t = *tp;
         const cv::Scalar c = idColor(static_cast<int>(t.id));
         if (const auto trail = trails.find(t.id); trail != trails.end()) {
             const auto& pts = trail->second;
@@ -120,13 +133,15 @@ void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const Tra
         cv::rectangle(bgr, r, c, 2, cv::LINE_AA);
         cv::circle(bgr, t.center(), 4, c, cv::FILLED, cv::LINE_AA);
         // Label on a filled tab above the box (inside it when the box touches the top edge).
-        const std::string label = cv::format("#%u %s", t.id, toString(t.cls));
+        const std::string label = cv::format("#%u %s %.0f%%", t.id, toString(t.cls),
+                                             100.f * t.confidence);
         int baseline = 0;
         const cv::Size ts = cv::getTextSize(label, kFont, kScale, 1, &baseline);
         const int y = r.y - ts.height - 6 >= 0 ? r.y : r.y + ts.height + 6;
-        cv::rectangle(bgr, cv::Rect(r.x, y - ts.height - 6, ts.width + 6, ts.height + 6), c,
+        const int x = std::max(0, std::min(r.x, bgr.cols - ts.width - 6));  // keep it on screen
+        cv::rectangle(bgr, cv::Rect(x, y - ts.height - 6, ts.width + 6, ts.height + 6), c,
                       cv::FILLED);
-        cv::putText(bgr, label, {r.x + 3, y - 4}, kFont, kScale, cv::Scalar(0, 0, 0), 1,
+        cv::putText(bgr, label, {x + 3, y - 4}, kFont, kScale, cv::Scalar(0, 0, 0), 1,
                     cv::LINE_AA);
     }
 }
@@ -154,10 +169,15 @@ void drawStatusBar(cv::Mat& bgr, const std::string& text) {
 }
 
 void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
-                std::optional<FruitClass> only) {
+                const TrackFilter& filter) {
+    const std::vector<const Track*> shown = shownTracks(tracks, filter);
     for (const Track& t : tracks) {
-        if (t.state == TrackState::Tentative || (only && t.cls != *only)) {
+        if (t.state == TrackState::Tentative || (filter.only && t.cls != *filter.only)) {
             continue;
+        }
+        if (t.state == TrackState::Confirmed &&
+            std::find(shown.begin(), shown.end(), &t) == shown.end()) {
+            continue;  // over the count limit
         }
         const bool lost = t.state == TrackState::Lost;
         const cv::Scalar c = lost ? cv::Scalar(150, 150, 150) : idColor(static_cast<int>(t.id));
@@ -173,7 +193,9 @@ void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& 
         const cv::Point2f ctr = t.center();
         // Velocity arrow: where the fruit will be in 0.1 s.
         cv::arrowedLine(bgr, ctr, ctr + t.velocity * 0.1f, c, 1, cv::LINE_AA, 0, 0.2);
-        cv::putText(bgr, cv::format("#%u %s%s", t.id, toString(t.cls), lost ? " (lost)" : ""),
+        cv::putText(bgr,
+                    cv::format("#%u %s %.0f%%%s", t.id, toString(t.cls), 100.f * t.confidence,
+                               lost ? " (lost)" : ""),
                     {r.x, std::max(12, r.y - 5)}, cv::FONT_HERSHEY_SIMPLEX, 0.5, c, 1,
                     cv::LINE_AA);
     }
