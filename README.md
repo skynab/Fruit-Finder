@@ -46,7 +46,8 @@ The first build compiles OpenCV (about 50 minutes); after that it only rebuilds 
 changed. Common variations:
 
 ```powershell
-tools\run.cmd -Webcam                                   # live webcam 0
+tools\run.cmd -Webcam                                   # live webcam 0 (async: smooth view, detector beside it)
+tools\run.cmd -Webcam -Sync                             # one detection per shown frame (~3 fps with YOLOX-S on a CPU)
 tools\run.cmd -Webcam -Detector classical               # colour rules: all 10 classes, fast, easily fooled by real scenes
 tools\run.cmd -Source video:clips/apples.mp4 --tracks_csv=tracks.csv
 tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
@@ -55,8 +56,14 @@ tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Hea
 Options: `-Source`, `-Webcam`, `-Detector` (`yolox-s` (default), `yolox-nano`, `classical`,
 `oracle`, `none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
 (`vs-release`, `vs-debug`, or the Ninja presets `msvc-release`/`msvc-debug`), `-Rebuild`,
-`-NoBuild`, `-Test` (run the unit tests instead); any other `--option` goes straight to
-`fruitfinder`. The executables are in `build\vs\RelWithDebInfo\` (`Debug\` for
+`-NoBuild`, `-Test` (run the unit tests instead), `-Sync`; any other `--option` goes
+straight to `fruitfinder`. Live sources (webcam, `net:`, `optitrack`) run the async
+pipeline (`--async`, see *High-rate pipeline*): YOLOX-S takes about 0.3 s per frame on a
+4-core CPU, so the tracker follows the fruit between detections at the camera's frame rate
+(webcam: ~27 fps instead of ~3). The async viewer has the sliders and the q, v, c, o, g, h
+keys; `-Sync` gives the synchronous viewer with every key (pause, record, snapshot).
+Files and synthetic scenes always run synchronously (every frame in order, repeatable
+scores). The executables are in `build\vs\RelWithDebInfo\` (`Debug\` for
 `vs-debug`); the examples further down use `build\msvc-release\`, so swap in that folder.
 `tools\run.ps1` is the same script, for shells whose execution policy allows it. Press
 Esc or `q` in the viewer to stop.
@@ -339,7 +346,13 @@ recent frames, so they start at the fruit's current position. With a slow detect
 or result delay of 0.1 s or more), a new track is reported as soon as one detection with a
 score of at least 0.7 arrives, rather than after a second detection a whole period later.
 Capture never waits on tracking (live sources drop frames if tracking falls behind; files
-are lossless).
+are lossless). `tools\run.cmd` uses this mode for live sources by default.
+
+Measured on the dev PC's webcam (dim room, a banana YOLOX-S scores at about 0.2, cutoff
+0.15): async tracked it in 512 of 600 frames at 28 fps with the detector at 2.4 Hz; the same
+scene replayed through both modes gave 246/300 frames async and 186/300 synchronous.
+YOLOX-Nano is 7x faster (48 ms) but did not see that banana (scores below 0.1) and reported
+a false orange, so YOLOX-S stays the default.
 
 ```powershell
 # 500 fps grayscale, a 35 ms detector emulated by the oracle, real time

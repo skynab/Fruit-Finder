@@ -52,7 +52,10 @@ and grayscale.
 | **Your own footage** (most important) | record with `fruitfinder --record=...`, extract frames, label in CVAT or Label Studio, export COCO | yours |
 
 For the OptiTrack path, label real **grayscale** frames from the actual cameras and
-lighting; even a few hundred help more than thousands of synthetic images.
+lighting; even a few hundred help more than thousands of synthetic images. A model trained
+on colour does not carry over: on the Open Images test photos converted to grey, the
+CPU-trained YOLOX-Tiny drops from mAP 0.41 to 0.20, and orange, strawberry and watermelon
+fall to AP50 ≈ 0.04 (details in [PLAN.md](../PLAN.md), Phase 4 status).
 
 ### Open Images
 

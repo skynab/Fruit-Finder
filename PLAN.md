@@ -458,6 +458,18 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   `--eval-only` measures any checkpoint on a CPU.
 - Known gaps: synthetic pears are plain ellipses; no own footage yet. Real, labelled
   grayscale frames from the target cameras will matter most.
+- **Grayscale check (2026-11-25, colour-trained models on grey input, `--mono`):** every
+  detector collapses. Real photos (512 Open Images test images converted to grey, our
+  CPU-trained YOLOX-Tiny): mAP 0.411 → 0.204; colour-defined fruit nearly vanish (AP50
+  orange 0.39 → 0.04, strawberry 0.27 → 0.04, watermelon 0.68 → 0.04) while shape-defined
+  ones hold up better (pineapple 0.50, apple 0.48, grape 0.43). Synthetic `tracking_crossing`
+  recall at cutoff 0.3: YOLOX-S 0.55 → 0.12, our Tiny 0.59 → 0.11, YOLOX-Nano 0.27 → 0;
+  lowering the cutoff to 0.05 only reaches ~0.29 with many false positives. The classical
+  detector does not run on grey frames at all. Webcam (dim banana): tracked in 286/300
+  frames in colour, 0/300 in grey. So the grayscale model is required for the OptiTrack
+  path, and its training set needs grey images (converted Open Images photos as a
+  start, then real frames from the cameras); orange/lemon/apple will need shape, size
+  and texture cues or a colour camera.
 
 ### Phase 5 — High-rate architecture
 - **Buffer pool + SPSC ring buffers:** preallocated frame buffers, no heap allocation in

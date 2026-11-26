@@ -53,6 +53,11 @@
 .PARAMETER Test
     Build, then run the unit tests (ctest) instead of fruitfinder.
 
+.PARAMETER Sync
+    Live sources (webcam, net:, optitrack) use the async pipeline by default, so the view
+    stays at the camera's frame rate with a slow detector. -Sync runs them synchronously
+    instead (one detection per shown frame; the viewer's pause/record/seek keys work).
+
 .EXAMPLE
     .\tools\run.ps1
     Synthetic fruit crossing paths, YOLOX-S detector, tracker, viewer.
@@ -89,6 +94,7 @@ param(
     [switch]$Rebuild,
     [switch]$NoBuild,
     [switch]$Test,
+    [switch]$Sync,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
 )
@@ -210,6 +216,13 @@ try {
     # ---------------------------------------------------------------- run
     if ($Webcam) { $Source = "webcam:0" }
     $runArgs = @("--source=$Source", "--detector=$detArg", "--track")
+    # Live sources run the async pipeline: the tracker follows the fruit at the camera's
+    # frame rate while a slow detector (YOLOX-S: ~0.3 s per frame on a CPU) runs beside it.
+    # Files and synthetic scenes stay synchronous (every frame in order, repeatable scores).
+    $live = $Source -match '^(webcam|net|optitrack)'
+    if ($live -and -not $Sync -and $detArg -ne "none" -and ($ExtraArgs -notcontains "--async")) {
+        $runArgs += "--async"
+    }
     if ($Eval) { $runArgs += "--eval" }
     if ($Headless) { $runArgs += @("--headless", "--speed=0") }
     if ($Frames -gt 0) { $runArgs += "--frames=$Frames" }
