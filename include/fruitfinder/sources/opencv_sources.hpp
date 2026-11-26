@@ -33,6 +33,7 @@ public:
     [[nodiscard]] PixelFormat format() const override { return PixelFormat::BGR8; }
     [[nodiscard]] bool isLive() const override { return true; }
     [[nodiscard]] std::string describe() const override;
+    bool requestFrameRate(double fps) override;
 
 private:
     CameraOptions opts_;

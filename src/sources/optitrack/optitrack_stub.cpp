@@ -25,6 +25,8 @@ bool OptiTrackSource::read(Frame&) { return false; }
 
 void OptiTrackSource::close() {}
 
+bool OptiTrackSource::requestFrameRate(double) { return false; }
+
 std::string OptiTrackSource::describe() const {
     return cv::format("OptiTrack camera %d (not available in this build)", opts_.serial);
 }

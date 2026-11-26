@@ -79,6 +79,19 @@ bool CameraSource::read(Frame& out) {
     return true;
 }
 
+bool CameraSource::requestFrameRate(double fps) {
+    if (!cap_.isOpened() || !(fps > 0.0)) {
+        return false;
+    }
+    // Many webcams and backends ignore this or only offer a few fixed rates; the pipeline
+    // skips frames to hold a lower target either way.
+    const bool accepted = cap_.set(cv::CAP_PROP_FPS, fps);
+    fps_ = sanitizeFps(cap_.get(cv::CAP_PROP_FPS), fps_);
+    logInfo(cv::format("Camera %d: asked for %.0f fps, %s (reports %.0f fps)", opts_.index, fps,
+                       accepted ? "accepted" : "not supported by this camera/backend", fps_));
+    return accepted;
+}
+
 std::string CameraSource::describe() const {
     return cv::format("camera %d (%s)", opts_.index,
                       cap_.isOpened() ? cap_.getBackendName().c_str() : "closed");

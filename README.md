@@ -420,6 +420,9 @@ the cutoff can go below the `score_threshold` in their config.
 | **s** | save a snapshot PNG |
 | **v** | switch view: *minimal* (default: confirmed fruit with box, centre, id and a short trail; one status line) / *full* (lost tracks too, velocity arrows, info panel) |
 | **c** | next fruit to track: all → banana → apple → … → pear → all (same as the **Fruit** slider) |
+| **o** | toggle the status line / info panel |
+| **g** | toggle ground-truth boxes (synthetic sources) |
+| **h** | print key help |
 
 Sliders at the top of the window (OpenCV windows have no dropdowns; the status line spells
 out the current choice, e.g. `2 apple (max 3) | conf >= 30%`):
@@ -429,9 +432,13 @@ out the current choice, e.g. `2 apple (max 3) | conf >= 30%`):
 | **Fruit** | 0 = all, 1 banana, 2 apple, 3 orange, 4 lemon, 5 grape, 6 blueberry, 7 strawberry, 8 pineapple, 9 watermelon, 10 pear |
 | **Max fruit** | 0 = unlimited, 1–20 = track at most this many (the most confident) |
 | **Min conf %** | confidence cutoff, 0–100 |
-| **o** | toggle the status line / info panel |
-| **g** | toggle ground-truth boxes (synthetic sources) |
-| **h** | print key help |
+| **Target fps** | Live sources in the `--async` viewer. 0 = every frame the camera sends; N = ask the camera for N fps and skip frames that arrive faster. Range 0–120, or up to twice the camera's rate for faster cameras. Starts at `--camera_fps` |
+
+**Target fps** asks the camera for the new rate (OpenCV webcams, OptiTrack cameras), but
+many webcams ignore the request or only offer a few fixed rates, so it reliably lowers the
+rate but can raise it only as far as the camera allows. The status line shows what
+actually happens, e.g. `15 fps (target 15, camera 30)`: frames tracked per second, the
+target, and what the camera delivers. The **v** info panel also counts the skipped frames.
 
 ### Synthetic scenes
 

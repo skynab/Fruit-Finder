@@ -9,6 +9,7 @@
 #include "fruitfinder/sources/optitrack_source.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #include "cameralibrary.h"
@@ -130,6 +131,18 @@ void OptiTrackSource::close() {
         CameraLibrary::CameraManager::X().Shutdown();
         impl_->manager_started = false;
     }
+}
+
+bool OptiTrackSource::requestFrameRate(double fps) {
+    if (!impl_ || !impl_->camera || !(fps > 0.0)) {
+        return false;
+    }
+    CameraLibrary::Camera* cam = impl_->camera;
+    cam->SetFrameRate(static_cast<int>(std::lround(fps)));
+    fps_ = static_cast<double>(cam->FrameRate());
+    logInfo(cv::format("OptiTrack camera %d: asked for %.0f fps, camera reports %.0f fps",
+                       impl_->serial, fps, fps_));
+    return true;
 }
 
 std::string OptiTrackSource::describe() const {

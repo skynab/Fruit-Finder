@@ -23,6 +23,10 @@ struct PipelineConfig {
     bool drop_when_full = true;       ///< true: never block capture (live); false: lossless
     double playback_speed = 1.0;      ///< file-like sources: 1 = real time, 0 = max speed
     double max_detect_hz = 0.0;       ///< cap on detector rate (0 = as fast as it can)
+    double target_fps = 0.0;          ///< live sources: process at most this many frames
+                                      ///< per second, skipping the rest (0 = every frame).
+                                      ///< The source is assumed to be open at this rate
+                                      ///< already; setTargetFps() also asks it to change.
     bool detect_every_frame = false;  ///< run the detector inline on every frame (no thread)
     bool thread_priorities = true;    ///< raise capture/tracking thread priority (best effort)
     int64_t max_frames = 0;           ///< stop after this many captured frames (0 = no limit)
@@ -43,12 +47,15 @@ struct PipelineStats {
     uint64_t processed = 0;
     uint64_t dropped = 0;            ///< frames discarded because tracking fell behind
     uint64_t dropped_no_buffer = 0;  ///< ... of which: no free pool frame (vs. queue full)
+    uint64_t skipped = 0;            ///< frames left out on purpose to hold the target fps
     uint64_t detector_runs = 0;
     double elapsed_s = 0.0;
     double capture_fps = 0.0;
     double process_fps = 0.0;
     double detector_hz = 0.0;
-    LatencyStats frame_latency;      ///< frame read -> tracks for that frame ready
+    double capture_fps_now = 0.0;    ///< over the last second: frames from the source...
+    double process_fps_now = 0.0;    ///< ...and frames tracked (lower when skipping/dropping)
+    LatencyStats frame_latency;     ///< frame read -> tracks for that frame ready
     LatencyStats detector_latency;   ///< frame read -> its detections merged into the tracker
     LatencyStats process_time;       ///< tracking-thread work per frame
     double refine_hit_rate = 0.0;    ///< successful template matches / attempts
@@ -102,6 +109,12 @@ public:
 
     [[nodiscard]] PipelineStats stats() const;
 
+    /// Live sources: change the target frame rate while running (0 = every frame the source
+    /// delivers, at the rate it was opened with). The capture thread asks the source for the
+    /// new rate and, whether or not the device follows, skips frames that arrive faster.
+    void setTargetFps(double fps);
+    [[nodiscard]] double targetFps() const { return target_fps_.load(); }
+
 private:
     struct Captured {
         FramePtr frame;
@@ -143,7 +156,10 @@ private:
     std::atomic<bool> finished_{false};
     std::atomic<bool> detector_busy_{false};
     std::atomic<uint64_t> captured_{0}, processed_{0}, dropped_{0}, dropped_no_buffer_{0},
-        detector_runs_{0};
+        detector_runs_{0}, skipped_{0};
+    std::atomic<double> target_fps_{0.0};
+    std::atomic<bool> target_fps_changed_{false};
+    std::atomic<double> capture_fps_now_{0.0}, process_fps_now_{0.0};
     int64_t start_wall_ns_ = 0;
     std::atomic<int64_t> end_wall_ns_{0};
 

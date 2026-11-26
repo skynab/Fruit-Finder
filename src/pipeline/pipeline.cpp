@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "fruitfinder/core/clock.hpp"
+#include "fruitfinder/core/fps_counter.hpp"
 #include "fruitfinder/core/log.hpp"
 #include "fruitfinder/core/pacer.hpp"
 #include "fruitfinder/platform/thread_util.hpp"
@@ -39,6 +40,10 @@ std::string PipelineStats::report() const {
                                static_cast<unsigned long long>(captured),
                                static_cast<unsigned long long>(processed),
                                static_cast<unsigned long long>(dropped), elapsed_s);
+    if (skipped > 0) {
+        r += cv::format("  skipped %llu frames to hold the target frame rate\n",
+                        static_cast<unsigned long long>(skipped));
+    }
     if (dropped > 0) {
         r += cv::format("  drops: %llu queue full, %llu no free frame buffer\n",
                         static_cast<unsigned long long>(dropped - dropped_no_buffer),
@@ -63,7 +68,14 @@ Pipeline::Pipeline(IFrameSource& source, IDetector* detector, PipelineConfig con
       detector_(detector),
       cfg_(std::move(config)),
       tracker_(cfg_.tracker),
-      ring_(cfg_.queue_capacity) {}
+      ring_(cfg_.queue_capacity) {
+    target_fps_ = std::max(0.0, cfg_.target_fps);
+}
+
+void Pipeline::setTargetFps(double fps) {
+    target_fps_ = std::max(0.0, fps);
+    target_fps_changed_ = true;
+}
 
 Pipeline::~Pipeline() { stop(); }
 
@@ -73,7 +85,8 @@ bool Pipeline::start() {
     }
     // Ring + catch-up window + one frame in tracking, one at the detector, one in results,
     // one in the snapshot, and a little slack.
-    const double fps = source_.nominalFps() > 0.0 ? source_.nominalFps() : 120.0;
+    const double fps = std::max(source_.nominalFps() > 0.0 ? source_.nominalFps() : 120.0,
+                                target_fps_.load());
     const size_t window = static_cast<size_t>(
         std::min(2048.0, std::ceil(std::max(0.0, cfg_.catchup_window_s) * fps)));
     const size_t pool_size = ring_.capacity() + window + 8;
@@ -138,8 +151,24 @@ void Pipeline::captureLoop() {
     const bool live = source_.isLive();
     Pacer pacer(cfg_.playback_speed);
     Frame scratch;  // used to keep a live source flowing when no pooled frame is free
+    FpsCounter capture_rate;
+
+    // Target frame rate (live sources): keep a frame when it reaches the next due time, then
+    // move the due time on by one interval. A 30 fps camera with a 20 fps target keeps two
+    // frames out of three. 0 = keep everything.
+    const double opened_fps = source_.nominalFps();  // what 0 ("camera's own rate") restores
+    double target = live ? target_fps_.load() : 0.0;
+    int64_t next_due = -1;
 
     while (!stop_) {
+        if (live && target_fps_changed_.exchange(false)) {
+            target = target_fps_.load();
+            const double ask = target > 0.0 ? target : opened_fps;
+            if (ask > 0.0) {
+                source_.requestFrameRate(ask);  // on this thread, between reads
+            }
+            next_due = -1;
+        }
         FramePtr f = pool_->acquire();
         if (!f) {
             if (live && cfg_.drop_when_full) {
@@ -147,6 +176,8 @@ void Pipeline::captureLoop() {
                     break;
                 }
                 ++captured_;
+                capture_rate.tick(scratch.t_ns);
+                capture_fps_now_ = capture_rate.fps();
                 ++dropped_;
                 ++dropped_no_buffer_;
                 continue;
@@ -158,6 +189,25 @@ void Pipeline::captureLoop() {
             break;
         }
         ++captured_;
+        capture_rate.tick(f->t_ns);
+        capture_fps_now_ = capture_rate.fps();
+        if (target > 0.0) {
+            const int64_t interval = secondsToNs(1.0 / target);
+            const int64_t t = f->t_ns;
+            // Keep the frame nearest each due time: up to half a camera frame (or half the
+            // target interval) early still counts, which also absorbs timestamp jitter.
+            // Far before the last kept frame means the clock restarted, so start over.
+            const double source_fps = capture_rate.fps() > 0.0 ? capture_rate.fps() : opened_fps;
+            const int64_t period = source_fps > 0.0 ? secondsToNs(1.0 / source_fps) : interval;
+            const int64_t early_ok = std::min(interval, period) / 2;
+            if (next_due >= 0 && t < next_due - early_ok && t >= next_due - 2 * interval) {
+                ++skipped_;
+                continue;  // f goes back to the pool
+            }
+            next_due = (next_due < 0 || t < next_due - 2 * interval || t - next_due > interval)
+                           ? t + interval   // first frame, restart, or a long gap: resync
+                           : next_due + interval;
+        }
         if (!live && cfg_.playback_speed > 0.0) {
             pacer.wait(f->t_ns);
         }
@@ -194,6 +244,7 @@ void Pipeline::trackLoop() {
     std::vector<Detection> last_dets;
     std::vector<DetectResult> pending;
 
+    FpsCounter process_rate;
     Captured item;
     while (ring_.popWait(item)) {
         const int64_t t0 = nowNs();
@@ -273,6 +324,8 @@ void Pipeline::trackLoop() {
             last_snapshot = t1;
         }
         ++processed_;
+        process_rate.tick(frame.t_ns);
+        process_fps_now_ = process_rate.fps();
         {
             const std::lock_guard<std::mutex> lock(stats_m_);
             addSample(frame_lat_, frame_lat_next_, static_cast<float>(nsToSeconds(t1 - item.wall_ns) * 1e3));
@@ -328,6 +381,9 @@ PipelineStats Pipeline::stats() const {
     s.dropped = dropped_.load();
     s.dropped_no_buffer = dropped_no_buffer_.load();
     s.detector_runs = detector_runs_.load();
+    s.skipped = skipped_.load();
+    s.capture_fps_now = capture_fps_now_.load();
+    s.process_fps_now = process_fps_now_.load();
     const int64_t end = end_wall_ns_.load() > 0 ? end_wall_ns_.load() : nowNs();
     s.elapsed_s = start_wall_ns_ > 0 ? nsToSeconds(end - start_wall_ns_) : 0.0;
     if (s.elapsed_s > 0.0) {

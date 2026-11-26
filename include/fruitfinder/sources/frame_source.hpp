@@ -38,6 +38,12 @@ public:
     /// Short human-readable description, e.g. "webcam 0 (MSMF)".
     [[nodiscard]] virtual std::string describe() const = 0;
 
+    /// Live sources: ask the device to deliver @p fps frames per second from now on. Call
+    /// it from the thread that calls read(). Returns false if the source cannot change its
+    /// rate; a true return means only that the device accepted the request, so check
+    /// nominalFps() or measure what actually arrives.
+    virtual bool requestFrameRate(double /*fps*/) { return false; }
+
     // ---- Optional random access (file-like sources) ------------------------------
 
     /// Total number of frames, or -1 if unknown / unbounded.
