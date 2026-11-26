@@ -18,6 +18,7 @@ Camera SDK is; everything else is cross-platform.
 | Windows 10/11 x64 | `msvc-debug`, `msvc-release` | vcpkg ([vcpkg.json](vcpkg.json)) |
 | Linux (Ubuntu 24.04+) | `linux-debug`, `linux-release` | distro packages (apt) |
 | macOS 13+ | `macos-debug`, `macos-release` | vcpkg ([vcpkg.json](vcpkg.json)) |
+| macOS 13+ | `macos-brew-debug`, `macos-brew-release` | Homebrew (faster first build, not covered by CI) |
 
 [CI](.github/workflows/ci.yml) builds and tests all three on every push.
 
@@ -141,6 +142,19 @@ cmake --build --preset macos-release
 ctest --preset macos-release
 ```
 
+**Faster alternative: Homebrew's OpenCV.** The vcpkg route compiles OpenCV from source
+on the first configure. The `macos-brew-*` presets use Homebrew's prebuilt OpenCV and
+GoogleTest instead, so the first build takes about a minute. Homebrew's versions are not
+pinned and CI does not build this way, so use `macos-release` if something looks off:
+
+```sh
+brew install cmake ninja opencv googletest
+cmake --preset macos-brew-release
+cmake --build --preset macos-brew-release
+ctest --preset macos-brew-release
+./build/macos-brew-release/fruitfinder --source=webcam --detector=classical --track --async
+```
+
 Allow your terminal to use the camera (System Settings → Privacy & Security → Camera)
 before running the viewer.
 
@@ -151,7 +165,7 @@ before running the viewer.
 .\build\msvc-release\fruitfinder.exe --source=synthetic    # built-in synthetic fruit scene
 ```
 
-On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`). Run with
+On Linux/macOS: `./build/linux-release/fruitfinder` (or `macos-release`, `macos-brew-release`). Run with
 `--help` for every option.
 
 ### Frame sources (`--source=`)

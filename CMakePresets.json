@@ -38,6 +38,13 @@
       "inherits": "vcpkg",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     },
+    {
+      "name": "macos-brew-base",
+      "hidden": true,
+      "inherits": "base",
+      "description": "Uses Homebrew's OpenCV and GoogleTest (no vcpkg, no OpenCV source build).",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+    },
 
     {
       "name": "vs",
@@ -55,7 +62,9 @@
     { "name": "linux-debug",   "displayName": "Linux Debug",              "inherits": "linux-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
     { "name": "linux-release", "displayName": "Linux Release",            "inherits": "linux-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } },
     { "name": "macos-debug",   "displayName": "macOS Debug",              "inherits": "macos-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-    { "name": "macos-release", "displayName": "macOS Release",            "inherits": "macos-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } }
+    { "name": "macos-release", "displayName": "macOS Release",            "inherits": "macos-base",   "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } },
+    { "name": "macos-brew-debug",   "displayName": "macOS Debug (Homebrew OpenCV)",   "inherits": "macos-brew-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+    { "name": "macos-brew-release", "displayName": "macOS Release (Homebrew OpenCV)", "inherits": "macos-brew-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } }
   ],
   "buildPresets": [
     { "name": "vs-release",    "configurePreset": "vs", "configuration": "RelWithDebInfo" },
@@ -65,7 +74,9 @@
     { "name": "linux-debug",   "configurePreset": "linux-debug" },
     { "name": "linux-release", "configurePreset": "linux-release" },
     { "name": "macos-debug",   "configurePreset": "macos-debug" },
-    { "name": "macos-release", "configurePreset": "macos-release" }
+    { "name": "macos-release", "configurePreset": "macos-release" },
+    { "name": "macos-brew-debug",   "configurePreset": "macos-brew-debug" },
+    { "name": "macos-brew-release", "configurePreset": "macos-brew-release" }
   ],
   "testPresets": [
     { "name": "vs-release",    "configurePreset": "vs", "configuration": "RelWithDebInfo", "output": { "outputOnFailure": true } },
@@ -75,6 +86,8 @@
     { "name": "linux-debug",   "configurePreset": "linux-debug",   "output": { "outputOnFailure": true } },
     { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
     { "name": "macos-debug",   "configurePreset": "macos-debug",   "output": { "outputOnFailure": true } },
-    { "name": "macos-release", "configurePreset": "macos-release", "output": { "outputOnFailure": true } }
+    { "name": "macos-release", "configurePreset": "macos-release", "output": { "outputOnFailure": true } },
+    { "name": "macos-brew-debug",   "configurePreset": "macos-brew-debug",   "output": { "outputOnFailure": true } },
+    { "name": "macos-brew-release", "configurePreset": "macos-brew-release", "output": { "outputOnFailure": true } }
   ]
 }
