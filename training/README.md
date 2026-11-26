@@ -150,9 +150,18 @@ build/vs/RelWithDebInfo/fruitfinder_dataset --out=data/fruit_paste --count=20000
   `--background_prob=P` likewise for backgrounds. Each cutout is flipped and colour-jittered
   at random, kept at its own aspect ratio, and never enlarged more than 2x; the usual
   lighting jitter, motion blur and `--mono` share apply to the whole image.
-- **Not measured yet:** whether adding pasted images to the Open Images photos raises mAP on
-  held-out real photos. Check that before relying on it: fine-tune once with and once without
-  them and compare on `data/oi_cpu` / `data/oi_cpu_gray` (`train_cpu.py --eval-only`).
+- **Measured (2026-11-26): no gain on Open Images photos, as made here.** Starting from the
+  colour + grey CPU model (mAP 0.474 colour / 0.411 grey on the 512 held-out test photos),
+  two fine-tunes with identical settings (3,000 steps, batch 8, lr/img 7.8e-5, grey share
+  0.5): A on the 4,130 Open Images train photos alone ended at 0.465 / 0.393; B with 4,000
+  pasted images added (cutouts as extracted, nothing pruned, drawn backgrounds) at 0.453 /
+  0.391. Per class within a few points of each other; neither beat the starting model.
+  Not surprising: the cutouts come from the same train photos, so B adds new poses and
+  backgrounds but no new fruit, and the drawn backgrounds look like nothing in the test
+  photos. Where pasting should pay is new material: fruit from your own footage, classes
+  with no photos (blueberries, once someone cuts some), and backgrounds from the real
+  camera. Run the same check (A/B fine-tune, compare on `data/oi_cpu` / `data/oi_cpu_gray`)
+  before relying on it.
 
 The same cutouts make the synthetic tracking scenes look real: `fruitfinder
 --source=synthetic:SCENE --cutouts=data/cutouts` draws each fruit of a scene as a cutout of

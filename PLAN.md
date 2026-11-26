@@ -481,9 +481,11 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   (150 frames), detection recall 0.40 drawn vs 0.38 cutouts, but per class it moves a
   lot (lemon 0.12 → 0.87, banana 0.23 → 0.47, orange 0.93 → 0.39, apple 0.13 → 0.06):
   with six fruit, which cutout a fruit gets decides the score, and Open Images' labels come
-  along (one "orange" cutout looks like a lemon). Not measured yet: whether pasted
-  images raise mAP on held-out real photos (fine-tune with and without them). Best
-  backgrounds: empty-scene frames from the real camera.
+  along (one "orange" cutout looks like a lemon). A/B fine-tune from the colour + grey
+  CPU model (0.474 / 0.411 mAP colour / grey on held-out photos), 3,000 steps each: Open
+  Images alone 0.465 / 0.393, plus 4,000 pasted images 0.453 / 0.391, so no gain from
+  cutouts of the same photos on drawn backgrounds. Keep pasting for new material (own
+  footage, blueberries, real-camera backgrounds) and for making test scenes look real.
 - **Background detector (2026-11-25):** for the fixed-camera, plain-background set-up,
   `--detector=background` finds fruit without colour or learning: start-up median
   background, noise-adaptive difference threshold, blobs; ~1–3 ms per frame at ≤ 640 px
