@@ -63,7 +63,7 @@ constexpr const char* kKeys =
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
-    "{detector d     |  | none, classical, dnn:MODEL.yaml, MODEL.onnx, or oracle (synthetic only)}"
+    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, or oracle (synthetic only)}"
     "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
     "{eval           |  | synthetic sources: score detections and tracks against ground truth}"
     "{oracle_noise   |  | --detector=oracle: box centre jitter in px}"

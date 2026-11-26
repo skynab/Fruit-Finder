@@ -3,6 +3,7 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(fruitfinder_tests
     ${PROJECT_SOURCE_DIR}/src/app/app_config.cpp
     test_app_config.cpp
+    test_background.cpp
     test_concurrency.cpp
     test_core.cpp
     test_dataset.cpp

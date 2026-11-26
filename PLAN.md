@@ -470,6 +470,14 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   path, and its training set needs grey images (converted Open Images photos as a
   start, then real frames from the cameras); orange/lemon/apple will need shape, size
   and texture cues or a colour camera.
+- **Background detector (2026-11-25):** for the fixed-camera, plain-background set-up,
+  `--detector=background` finds fruit without colour or learning: start-up median
+  background, noise-adaptive difference threshold, blobs; ~1–3 ms per frame at ≤ 640 px
+  working width. Grayscale `tracking_crossing` recall 0.79 / precision 0.91 (YOLOX-S
+  0.12); 500 fps `highspeed_mono` in `--async`: recall 0.85 at ~420 Hz (YOLOX-Nano 0).
+  Gives location only (class `unknown`); still fruit are invisible to it; touching fruit
+  merge. Next: give its blobs a class (shape/size rules, or a small classifier on the crop
+  run on the grayscale-trained model), and split merged blobs using the tracks.
 
 ### Phase 5 — High-rate architecture
 - **Buffer pool + SPSC ring buffers:** preallocated frame buffers, no heap allocation in

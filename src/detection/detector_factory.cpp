@@ -4,6 +4,7 @@
 #include <string>
 
 #include "fruitfinder/core/log.hpp"
+#include "fruitfinder/detection/background_detector.hpp"
 #include "fruitfinder/detection/classical_detector.hpp"
 #include "fruitfinder/detection/dnn_detector.hpp"
 
@@ -37,6 +38,9 @@ DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog, boo
     if (spec == "classical") {
         return std::make_unique<ClassicalDetector>(catalog);
     }
+    if (spec == "background") {
+        return std::make_unique<BackgroundDetector>(BackgroundDetector::Options{}, catalog);
+    }
     std::string_view path = spec;
     if (spec.rfind("dnn:", 0) == 0) {
         path = spec.substr(4);
@@ -56,7 +60,7 @@ DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog, boo
         return makeDnn(std::move(*cfg), ok);
     }
     logError("Unknown detector '" + std::string(spec) +
-             "' (use none, classical, dnn:MODEL.yaml or MODEL.onnx)");
+             "' (use none, classical, background, dnn:MODEL.yaml or MODEL.onnx)");
     ok = false;
     return nullptr;
 }

@@ -43,8 +43,11 @@ void DetectionEvaluator::add(const std::vector<Detection>& dets,
         int best = -1;
         float best_iou = iou_threshold_;
         bool hits_ignored = false;
+        // An Unknown detection ("some fruit here", e.g. from the background detector) may
+        // match fruit of any class; it counts as a hit for that fruit's class.
+        const bool any_class = d.cls == FruitClass::Unknown;
         for (size_t j = 0; j < truth.size(); ++j) {
-            if (truth[j].cls != d.cls) {
+            if (truth[j].cls != d.cls && !any_class) {
                 continue;
             }
             const float v = iou(d.box, truth[j].box);
@@ -57,7 +60,8 @@ void DetectionEvaluator::add(const std::vector<Detection>& dets,
                 best = static_cast<int>(j);
             }
         }
-        MatchCounts& c = per_class_[static_cast<size_t>(d.cls)];
+        MatchCounts& c = per_class_[static_cast<size_t>(
+            best >= 0 ? truth[static_cast<size_t>(best)].cls : d.cls)];
         if (best >= 0) {
             used[static_cast<size_t>(best)] = true;
             ++c.tp;

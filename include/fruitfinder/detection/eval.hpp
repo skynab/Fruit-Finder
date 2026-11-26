@@ -36,7 +36,9 @@ struct MatchCounts {
 
 /// Accumulates per-class precision/recall over many frames. A detection is a true
 /// positive when it overlaps an unmatched truth box of the same class with IoU >=
-/// threshold (greedy, highest score first).
+/// threshold (greedy, highest score first). An Unknown-class detection may match a truth
+/// box of any class and then counts for that class; unmatched, it is a false positive
+/// under "unknown".
 class DetectionEvaluator {
 public:
     explicit DetectionEvaluator(float iou_threshold = 0.5f) : iou_threshold_(iou_threshold) {}

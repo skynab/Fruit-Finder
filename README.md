@@ -193,6 +193,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `dnn:config/models/yolox_nano_coco.yaml` | YOLOX-Nano (COCO): same classes, ~35 ms/frame, less accurate |
 | `dnn:config/models/fruit_yolox_s.yaml` | custom YOLOX for all 10 fruit, colour + grayscale — you train it (see [training/README.md](training/README.md)) |
 | `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
+| `background` | anything that moves in front of a fixed camera and a learned picture of the empty scene. Grayscale or colour, ~1–3 ms per frame. Reports *where* fruit are, not which (class `unknown`); still fruit are not found. See *Background detector* below |
 | `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Like a real detector it does not see fruit hidden behind others, and reports only the visible part of partly hidden ones. Tests the tracker independently of detector quality. |
 
 The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
@@ -207,6 +208,44 @@ truth when the run ends, e.g.:
 ```powershell
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/fruit_mix.yaml --detector=classical --eval --headless --speed=0 --frames=300
 ```
+
+### Background detector (`--detector=background`)
+
+A colour-free detector for the OptiTrack set-up: a fixed camera looking at a plain
+background. It learns what the empty scene looks like (the per-pixel median of frames
+spread over the first second, so fruit already flying through do not end up in it), then
+reports blobs that differ from it by more than the measured sensor noise. The background
+keeps adapting to slow lighting changes; a whole-frame change (lights switched, camera
+bumped) starts the learning again. It works at up to 640 px wide internally, so it costs
+about the same at any camera resolution.
+
+```sh
+./build/macos-brew/fruitfinder --source=synthetic:config/scenes/highspeed_mono.yaml --preload=500 --detector=background --async --eval --headless
+./build/macos-brew/fruitfinder --source=webcam --detector=background --track --async --mono
+```
+
+Measured on the synthetic scenes in grayscale (`--mono`, 600 frames, sync, with `--track`):
+
+| Scene | `background` recall / precision | YOLOX-S recall | MOTA |
+|---|---|---|---|
+| tracking_crossing (30 fps) | 0.79 / 0.91 | 0.12 | 0.68 |
+| tracking_thrown_240 (240 fps) | 0.90 / 0.78 | — | 0.65 |
+| highspeed_mono (500 fps) | 0.80 / 0.70 | — | 0.45 |
+| tracking_occlusion (30 fps) | 0.79 / 0.67 | — | 0.39 |
+
+At 500 fps in `--async` mode it runs at ~420 Hz beside the tracker (YOLOX-Nano: 30 Hz,
+and no fruit found in grayscale). Limits, by design:
+
+- **Only moving things.** A fruit lying still from the start is part of the background,
+  and one that stops fades into it over ~10 s. Hands, people and shadows that move are
+  found too, so keep the view clear apart from the fruit.
+- **No class.** Detections are `unknown`; `--only` therefore filters them all out. (A
+  banana-from-shape guess exists in the code, `guess_banana`, but is off: half-hidden round
+  fruit leave banana-shaped crescents.) Pair it with a classifier for the class.
+- **Touching fruit merge** into one blob, so the tracker sees one box where two fruit
+  overlap; most false positives in the table are such merged or split blobs.
+- **Start-up.** Until the first three warm-up frames are in (~0.25 s), fruit already in
+  view leave "ghost" detections where they started.
 
 `--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
 
