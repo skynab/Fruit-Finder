@@ -14,13 +14,15 @@ add_executable(fruitfinder_tests
     test_stream.cpp
     test_synthetic.cpp
     test_pipeline.cpp
-    test_tracking.cpp)
+    test_tracking.cpp
+    test_viz.cpp)
 target_link_libraries(fruitfinder_tests PRIVATE
     fruitfinder_core
     fruitfinder_detection
     fruitfinder_tracking
     fruitfinder_pipeline
     fruitfinder_output
+    fruitfinder_viz
     fruitfinder_options
     GTest::gtest
     GTest::gtest_main)

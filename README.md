@@ -377,6 +377,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--ground_truth=FILE` | Synthetic sources: write per-frame ground truth CSV |
 | `--frames=N` | Stop after N frames |
 | `--headless` | No window; prints progress once a second |
+| `--view=minimal\|full` | Viewer style at start (default `minimal`); the **v** key switches |
 
 ### Viewer keys
 
@@ -389,7 +390,8 @@ Micro-benchmarks and a deterministic latency simulation:
 | **f** | toggle real-time / as-fast-as-possible playback |
 | **r** | start / stop recording |
 | **s** | save a snapshot PNG |
-| **o** | toggle the info overlay |
+| **v** | switch view: *minimal* (default: confirmed fruit with box, centre, id and a short trail; one status line) / *full* (lost tracks too, velocity arrows, info panel) |
+| **o** | toggle the status line / info panel |
 | **g** | toggle ground-truth boxes (synthetic sources) |
 | **h** | print key help |
 

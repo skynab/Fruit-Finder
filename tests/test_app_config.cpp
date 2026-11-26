@@ -31,6 +31,7 @@ TEST(AppConfig, ShippedDefaultMatchesBuiltInDefaults) {
     EXPECT_EQ(loaded.record_dir, def.record_dir);
     EXPECT_EQ(loaded.frames, def.frames);
     EXPECT_EQ(loaded.headless, def.headless);
+    EXPECT_EQ(loaded.view, def.view);
 }
 
 TEST(AppConfig, OnlyOverridesKeysPresent) {

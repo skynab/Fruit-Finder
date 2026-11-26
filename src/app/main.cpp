@@ -83,6 +83,7 @@ constexpr const char* kKeys =
     "{ground_truth   |  | synthetic sources: write ground truth CSV to this file}"
     "{frames n       |  | stop after this many frames}"
     "{headless       |  | run without a window}"
+    "{view           |  | viewer: minimal (default; fruit boxes and a status line) or full (all tracks, info panel); v key switches}"
     "{build_info     |  | print OpenCV build information (threading, SIMD, backends) and exit}";
 
 void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
@@ -125,6 +126,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("ground_truth")) c.ground_truth = a.get<std::string>("ground_truth");
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
+    if (a.has("view")) c.view = a.get<std::string>("view");
 }
 
 }  // namespace
@@ -251,7 +253,11 @@ int main(int argc, char** argv) {
     Tracker tracker(tracker_cfg);
     TrackingEvaluator track_eval;
     double track_ms = 0.0;
-    std::unordered_map<uint32_t, std::deque<cv::Point2f>> trails;
+    TrailMap trails;
+    if (cfg.view != "minimal" && cfg.view != "full") {
+        logError("Unknown --view '" + cfg.view + "' (use minimal or full)");
+        return 2;
+    }
 
     // ---------------------------------------------------------------- track output
     TrackOutputs outputs;
@@ -391,6 +397,7 @@ int main(int argc, char** argv) {
     bool paused = false;
     bool step = false;
     bool overlay = true;
+    bool full_view = cfg.view == "full";
     bool show_truth = true;
 
     const auto seekTo = [&](int64_t target) {
@@ -472,20 +479,7 @@ int main(int argc, char** argv) {
                 const double ms = nsToSeconds(nowNs() - t0) * 1e3;
                 track_ms = track_ms == 0.0 ? ms : 0.9 * track_ms + 0.1 * ms;
 
-                // Trails for established tracks; forget tracks that are gone.
-                std::unordered_map<uint32_t, std::deque<cv::Point2f>> next;
-                for (const Track& t : tracker.tracks()) {
-                    if (t.state == TrackState::Tentative) {
-                        continue;
-                    }
-                    auto& trail = next[t.id];
-                    trail = std::move(trails[t.id]);
-                    trail.push_back(t.center());
-                    while (trail.size() > 60) {
-                        trail.pop_front();
-                    }
-                }
-                trails = std::move(next);
+                updateTrails(trails, tracker.tracks());
 
                 const auto active = tracker.activeTracks();
                 if (!outputs.empty()) {
@@ -530,11 +524,25 @@ int main(int argc, char** argv) {
                 drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(frame.t_ns)));
             }
             if (cfg.track) {
-                drawTracks(view, tracker.tracks(), trails);
+                if (full_view) {
+                    drawTracks(view, tracker.tracks(), trails);
+                } else {
+                    drawTracksMinimal(view, tracker.tracks(), trails);
+                }
             } else if (detector) {
                 drawDetections(view, detections);
             }
-            if (overlay) {
+            if (overlay && !full_view) {
+                std::string status = source->describe() + cv::format(" | %.0f fps", shown_fps.fps());
+                if (detector) {
+                    status += cv::format(" | %s %.0f ms", detector->name().c_str(), detect_ms);
+                }
+                status += cv::format(" | %zu fruit", cfg.track ? tracker.activeTracks().size()
+                                                                : detections.size());
+                if (paused) status += " | PAUSED";
+                if (recorder.isOpen()) status += " | REC";
+                drawStatusBar(view, status + " | v: details");
+            } else if (overlay) {
                 std::vector<std::string> lines;
                 lines.push_back(source->describe());
                 std::string pos = cv::format("frame %llu", static_cast<unsigned long long>(frame.id));
@@ -593,6 +601,9 @@ int main(int argc, char** argv) {
                     break;
                 case ViewerCommand::ToggleOverlay:
                     overlay = !overlay;
+                    break;
+                case ViewerCommand::ToggleView:
+                    full_view = !full_view;
                     break;
                 case ViewerCommand::ToggleGroundTruth:
                     show_truth = !show_truth;

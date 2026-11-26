@@ -26,8 +26,24 @@ void drawGroundTruth(cv::Mat& bgr, const std::vector<GroundTruth>& truth);
 /// Thick class-coloured boxes with "class score" labels.
 void drawDetections(cv::Mat& bgr, const std::vector<Detection>& dets);
 
-/// Confirmed tracks (box + "#id class"), lost tracks (thin, grey), and centre trails.
-void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks,
-                const std::unordered_map<uint32_t, std::deque<cv::Point2f>>& trails);
+/// Recent centres per track id, for drawing trails.
+using TrailMap = std::unordered_map<uint32_t, std::deque<cv::Point2f>>;
+
+/// Appends each confirmed track's centre (at most @p max_len kept) and forgets tracks that
+/// are gone. A lost track keeps its trail but adds nothing while it coasts, so its predicted
+/// drift never draws a streak across the image.
+void updateTrails(TrailMap& trails, const std::vector<Track>& tracks, size_t max_len = 60);
+
+/// Full (debug) view: confirmed tracks (box + "#id class"), lost tracks (thin, grey),
+/// velocity arrows and centre trails.
+void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails);
+
+/// Minimal view: confirmed tracks only — box, centre dot, "#id class" and the last
+/// @p trail_len centres.
+void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
+                       size_t trail_len = 20);
+
+/// One line of text on a dark strip along the top edge.
+void drawStatusBar(cv::Mat& bgr, const std::string& text);
 
 }  // namespace fruitfinder

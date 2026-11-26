@@ -88,3 +88,6 @@ ground_truth: ""
 frames: 0
 # headless: 1 = no window
 headless: 0
+# view: minimal (confirmed fruit: box, centre, id; one status line) or full (all tracks,
+# lost ones too, velocity arrows, info panel). The v key switches while running.
+view: "minimal"

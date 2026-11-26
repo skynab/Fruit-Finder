@@ -16,6 +16,7 @@ enum class ViewerCommand {
     SeekForward,       // ]   (+1 s)
     SeekBack,          // [   (-1 s)
     ToggleOverlay,     // o
+    ToggleView,        // v   (minimal <-> full)
     ToggleGroundTruth, // g
     Snapshot,          // s
     ToggleRecord,      // r

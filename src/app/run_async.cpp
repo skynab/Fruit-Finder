@@ -1,5 +1,6 @@
 #include "run_async.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <deque>
@@ -77,8 +78,9 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
         viewer = std::make_unique<Viewer>("Fruit-Finder (async)");
     }
     bool overlay = true;
+    bool full_view = cfg.view == "full";
     bool show_truth = true;
-    std::unordered_map<uint32_t, std::deque<cv::Point2f>> trails;
+    TrailMap trails;
     Pipeline::Snapshot snap;
     cv::Mat view;
     int64_t last_print = nowNs();
@@ -97,21 +99,22 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                 if (synthetic && show_truth) {
                     drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(f.t_ns)));
                 }
-                std::unordered_map<uint32_t, std::deque<cv::Point2f>> next;
-                for (const Track& t : snap.tracks) {
-                    if (t.state == TrackState::Tentative) {
-                        continue;
-                    }
-                    auto& trail = next[t.id];
-                    trail = std::move(trails[t.id]);
-                    trail.push_back(t.center());
-                    while (trail.size() > 60) {
-                        trail.pop_front();
-                    }
+                updateTrails(trails, snap.tracks);
+                if (full_view) {
+                    drawTracks(view, snap.tracks, trails);
+                } else {
+                    drawTracksMinimal(view, snap.tracks, trails);
                 }
-                trails = std::move(next);
-                drawTracks(view, snap.tracks, trails);
-                if (overlay) {
+                if (overlay && !full_view) {
+                    const PipelineStats s = pipeline.stats();
+                    const auto confirmed = std::count_if(
+                        snap.tracks.begin(), snap.tracks.end(),
+                        [](const Track& t) { return t.state == TrackState::Confirmed; });
+                    drawStatusBar(view, source.describe() +
+                                            cv::format(" | %.0f fps | %s %.1f Hz | %lld fruit | v: details",
+                                                       s.process_fps, detector.name().c_str(),
+                                                       s.detector_hz, static_cast<long long>(confirmed)));
+                } else if (overlay) {
                     const PipelineStats s = pipeline.stats();
                     drawInfoPanel(
                         view,
@@ -134,6 +137,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                 break;
             }
             if (cmd == ViewerCommand::ToggleOverlay) overlay = !overlay;
+            if (cmd == ViewerCommand::ToggleView) full_view = !full_view;
             if (cmd == ViewerCommand::ToggleGroundTruth) show_truth = !show_truth;
             if (cmd == ViewerCommand::Help) std::printf("%s", viewerHelpText());
         } else {

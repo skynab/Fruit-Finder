@@ -74,8 +74,86 @@ void drawDetections(cv::Mat& bgr, const std::vector<Detection>& dets) {
     }
 }
 
-void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks,
-                const std::unordered_map<uint32_t, std::deque<cv::Point2f>>& trails) {
+void updateTrails(TrailMap& trails, const std::vector<Track>& tracks, size_t max_len) {
+    TrailMap next;
+    for (const Track& t : tracks) {
+        if (t.state == TrackState::Tentative) {
+            continue;
+        }
+        auto& trail = next[t.id];
+        if (const auto old = trails.find(t.id); old != trails.end()) {
+            trail = std::move(old->second);
+        }
+        if (t.state == TrackState::Confirmed) {
+            trail.push_back(t.center());
+            while (trail.size() > max_len) {
+                trail.pop_front();
+            }
+        }
+    }
+    trails = std::move(next);
+}
+
+void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
+                       size_t trail_len) {
+    constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
+    constexpr double kScale = 0.55;
+    for (const Track& t : tracks) {
+        if (t.state != TrackState::Confirmed) {
+            continue;
+        }
+        const cv::Scalar c = idColor(static_cast<int>(t.id));
+        if (const auto trail = trails.find(t.id); trail != trails.end()) {
+            const auto& pts = trail->second;
+            const size_t first = pts.size() > trail_len ? pts.size() - trail_len : 0;
+            // A step longer than ~2 box sizes is the tracker re-linking the id, not motion:
+            // leave a gap instead of a line across the image.
+            const float max_step = std::max(30.f, 2.f * std::max(t.box.width, t.box.height));
+            for (size_t i = first + 1; i < pts.size(); ++i) {
+                const cv::Point2f d = pts[i] - pts[i - 1];
+                if (d.x * d.x + d.y * d.y <= max_step * max_step) {
+                    cv::line(bgr, pts[i - 1], pts[i], c, 2, cv::LINE_AA);
+                }
+            }
+        }
+        const cv::Rect r(t.box);
+        cv::rectangle(bgr, r, c, 2, cv::LINE_AA);
+        cv::circle(bgr, t.center(), 4, c, cv::FILLED, cv::LINE_AA);
+        // Label on a filled tab above the box (inside it when the box touches the top edge).
+        const std::string label = cv::format("#%u %s", t.id, toString(t.cls));
+        int baseline = 0;
+        const cv::Size ts = cv::getTextSize(label, kFont, kScale, 1, &baseline);
+        const int y = r.y - ts.height - 6 >= 0 ? r.y : r.y + ts.height + 6;
+        cv::rectangle(bgr, cv::Rect(r.x, y - ts.height - 6, ts.width + 6, ts.height + 6), c,
+                      cv::FILLED);
+        cv::putText(bgr, label, {r.x + 3, y - 4}, kFont, kScale, cv::Scalar(0, 0, 0), 1,
+                    cv::LINE_AA);
+    }
+}
+
+void drawStatusBar(cv::Mat& bgr, const std::string& text) {
+    if (bgr.empty() || text.empty()) {
+        return;
+    }
+    constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
+    int baseline = 0;
+    // Shrink the text to fit the image width (down to a still-readable size).
+    double scale = 0.5;
+    const int full_w = cv::getTextSize(text, kFont, scale, 1, &baseline).width;
+    if (full_w > bgr.cols - 12) {
+        scale = std::max(0.35, scale * (bgr.cols - 12) / full_w);
+    }
+    const cv::Size ts = cv::getTextSize(text, kFont, scale, 1, &baseline);
+    const cv::Rect strip = cv::Rect(0, 0, bgr.cols, ts.height + baseline + 10) &
+                           cv::Rect(0, 0, bgr.cols, bgr.rows);
+    cv::Mat roi = bgr(strip);
+    cv::Mat dark(roi.size(), roi.type(), cv::Scalar::all(0));
+    cv::addWeighted(roi, 0.4, dark, 0.6, 0.0, roi);
+    cv::putText(bgr, text, {6, ts.height + 5}, kFont, scale, cv::Scalar(255, 255, 255), 1,
+                cv::LINE_AA);
+}
+
+void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails) {
     for (const Track& t : tracks) {
         if (t.state == TrackState::Tentative) {
             continue;

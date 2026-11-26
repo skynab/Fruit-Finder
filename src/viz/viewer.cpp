@@ -13,7 +13,8 @@ const char* viewerHelpText() {
            "  f         toggle real-time / as-fast-as-possible playback\n"
            "  r         start / stop recording\n"
            "  s         save snapshot PNG\n"
-           "  o         toggle info overlay\n"
+           "  v         switch view: minimal (fruit only) / full (all tracks, details)\n"
+           "  o         toggle info overlay (status line / panel)\n"
            "  g         toggle ground truth (synthetic sources)\n"
            "  h         print this help\n";
 }
@@ -53,6 +54,8 @@ ViewerCommand Viewer::poll(int wait_ms) {
             return ViewerCommand::SeekBack;
         case 'o':
             return ViewerCommand::ToggleOverlay;
+        case 'v':
+            return ViewerCommand::ToggleView;
         case 'g':
             return ViewerCommand::ToggleGroundTruth;
         case 's':
