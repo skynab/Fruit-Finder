@@ -1,6 +1,7 @@
 #include "fruitfinder/detection/synthetic_dataset.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <numbers>
@@ -121,6 +122,64 @@ cv::Mat randomBackground(cv::RNG& rng, cv::Size size, double clutter) {
     return bg;
 }
 
+/// A random crop of a random background photo, flipped at random, at @p size.
+cv::Mat photoBackground(cv::RNG& rng, cv::Size size, const std::vector<fs::path>& files) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const fs::path& f = files[static_cast<size_t>(rng.uniform(0, static_cast<int>(files.size())))];
+        cv::Mat img = cv::imread(f.string(), cv::IMREAD_COLOR);
+        if (img.empty()) {
+            logWarn("Could not read background " + f.string());
+            continue;
+        }
+        // Largest crop with the output's aspect ratio, then 50-100 % of it.
+        const double aspect = static_cast<double>(size.width) / size.height;
+        double cw = img.cols;
+        double ch = cw / aspect;
+        if (ch > img.rows) {
+            ch = img.rows;
+            cw = ch * aspect;
+        }
+        const double s = rng.uniform(0.5, 1.0);
+        const int w = std::max(1, static_cast<int>(cw * s));
+        const int h = std::max(1, static_cast<int>(ch * s));
+        const int x = rng.uniform(0, img.cols - w + 1);
+        const int y = rng.uniform(0, img.rows - h + 1);
+        cv::Mat out;
+        cv::resize(img(cv::Rect(x, y, w, h)), out, size, 0, 0,
+                   w > size.width ? cv::INTER_AREA : cv::INTER_LINEAR);
+        if (rng.uniform(0, 2) == 1) {
+            cv::flip(out, out, 1);
+        }
+        return out;
+    }
+    return {};
+}
+
+/// A cutout of @p cls, flipped and colour-jittered at random (BGRA), or empty.
+cv::Mat randomCutout(cv::RNG& rng, const CutoutLibrary& lib, const std::string& label) {
+    const auto& files = lib.files(label);
+    if (files.empty()) {
+        return {};
+    }
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        cv::Mat img = loadCutout(files[static_cast<size_t>(rng.uniform(0, static_cast<int>(files.size())))]);
+        if (img.empty()) {
+            continue;
+        }
+        if (rng.uniform(0, 2) == 1) {
+            cv::flip(img, img, 1);
+        }
+        // Brightness and a slight colour cast per fruit (alpha untouched); the whole image
+        // gets more lighting jitter later.
+        const double gain = rng.uniform(0.8, 1.2);
+        const cv::Scalar g(gain * rng.uniform(0.92, 1.08), gain * rng.uniform(0.92, 1.08),
+                           gain * rng.uniform(0.92, 1.08), 1.0);
+        cv::multiply(img, g, img);
+        return img;
+    }
+    return {};
+}
+
 std::string jsonEscape(const std::string& s) {
     std::string out;
     for (char ch : s) {
@@ -132,7 +191,35 @@ std::string jsonEscape(const std::string& s) {
 
 }  // namespace
 
-SynthScene randomTrainingScene(cv::RNG& rng, const DatasetOptions& opts, bool mono) {
+std::optional<DatasetAssets> loadDatasetAssets(const DatasetOptions& opts) {
+    DatasetAssets a;
+    if (!opts.cutouts.empty()) {
+        a.cutouts = CutoutLibrary::load(opts.cutouts);
+        if (!a.cutouts) {
+            return std::nullopt;
+        }
+    }
+    if (!opts.backgrounds.empty()) {
+        std::error_code ec;
+        for (const auto& f : fs::recursive_directory_iterator(opts.backgrounds, ec)) {
+            std::string ext = f.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (f.is_regular_file() && (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp")) {
+                a.backgrounds.push_back(f.path());
+            }
+        }
+        std::sort(a.backgrounds.begin(), a.backgrounds.end());
+        if (a.backgrounds.empty()) {
+            logError("No background images (*.jpg, *.png, *.bmp) in " + opts.backgrounds.string());
+            return std::nullopt;
+        }
+    }
+    return a;
+}
+
+SynthScene randomTrainingScene(cv::RNG& rng, const DatasetOptions& opts, bool mono,
+                               const DatasetAssets* assets) {
     SynthScene s;
     s.width = opts.size.width;
     s.height = opts.size.height;
@@ -144,7 +231,13 @@ SynthScene randomTrainingScene(cv::RNG& rng, const DatasetOptions& opts, bool mo
     s.shadows = rng.uniform(0.0, 1.0) < 0.7;
     s.noise_sigma = rng.uniform(0.0, 4.0);
     s.background_texture = rng.uniform(0.0, 0.8);
-    s.background_image = randomBackground(rng, opts.size, opts.clutter);
+    if (assets && !assets->backgrounds.empty() && rng.uniform(0.0, 1.0) < opts.background_prob) {
+        s.background_image = photoBackground(rng, opts.size, assets->backgrounds);
+        s.background_texture = 0.0;  // a photo has its own texture
+    }
+    if (s.background_image.empty()) {
+        s.background_image = randomBackground(rng, opts.size, opts.clutter);
+    }
 
     // Scale: pixels per millimetre, log-uniform, so some images are close-ups and some
     // show many small fruit. Per-object jitter mimics depth differences.
@@ -158,8 +251,25 @@ SynthScene randomTrainingScene(cv::RNG& rng, const DatasetOptions& opts, bool mo
         o.label = toString(look.cls);
         o.shape = look.shape;
         const float scale = static_cast<float>(px_per_mm * rng.uniform(0.75, 1.3));
-        o.size = {look.size_mm.width * scale * rng.uniform(0.9f, 1.1f),
-                  look.size_mm.height * scale * rng.uniform(0.9f, 1.1f)};
+        cv::Mat sprite;
+        if (assets && assets->cutouts && assets->cutouts->has(o.label) &&
+            rng.uniform(0.0, 1.0) < opts.cutout_prob) {
+            sprite = randomCutout(rng, *assets->cutouts, o.label);
+        }
+        if (!sprite.empty()) {
+            // Real fruit: longest side = the class's length; never more than 2x the photo's
+            // own resolution (blurry), keeping the photo's aspect ratio.
+            const float native = static_cast<float>(std::max(sprite.cols, sprite.rows));
+            const float length = std::min(std::max(look.size_mm.width, look.size_mm.height) * scale,
+                                          2.f * native);
+            const float k = length / native;
+            o.shape = SynthShape::Sprite;
+            o.sprite = sprite;
+            o.size = {static_cast<float>(sprite.cols) * k, static_cast<float>(sprite.rows) * k};
+        } else {
+            o.size = {look.size_mm.width * scale * rng.uniform(0.9f, 1.1f),
+                      look.size_mm.height * scale * rng.uniform(0.9f, 1.1f)};
+        }
         if (std::max(o.size.width, o.size.height) > 0.9f * min_side ||
             std::min(o.size.width, o.size.height) < 7.f) {
             continue;  // too big for the frame or too small to label honestly
@@ -258,6 +368,18 @@ std::optional<DatasetStats> generateSyntheticDataset(const fs::path& out, const 
             return std::nullopt;
         }
     }
+    const auto assets = loadDatasetAssets(opts);
+    if (!assets) {
+        return std::nullopt;
+    }
+    if (assets->cutouts) {
+        logInfo(cv::format("Cutouts: %zu photos of %zu classes from %s", assets->cutouts->size(),
+                           assets->cutouts->labels().size(), opts.cutouts.string().c_str()));
+    }
+    if (!assets->backgrounds.empty()) {
+        logInfo(cv::format("Backgrounds: %zu photos from %s", assets->backgrounds.size(),
+                           opts.backgrounds.string().c_str()));
+    }
     cv::RNG rng(opts.seed * 0x9E3779B97F4A7C15ULL + 12345u);
     DatasetStats stats;
     const int n_val = static_cast<int>(std::lround(opts.count * std::clamp(opts.val_fraction, 0.0, 1.0)));
@@ -272,7 +394,7 @@ std::optional<DatasetStats> generateSyntheticDataset(const fs::path& out, const 
     for (int i = 0; i < opts.count; ++i) {
         const bool val = i >= opts.count - n_val;
         const bool mono = rng.uniform(0.0, 1.0) < opts.mono_fraction;
-        const SynthScene scene = randomTrainingScene(rng, opts, mono);
+        const SynthScene scene = randomTrainingScene(rng, opts, mono, &*assets);
         const TrainingSample sample = renderTrainingSample(scene, rng, opts);
         if (sample.image.empty()) {
             logError("Rendering failed for image " + std::to_string(i));
@@ -349,6 +471,8 @@ std::optional<DatasetStats> generateSyntheticDataset(const fs::path& out, const 
         << "val_images" << stats.val_images << "objects" << stats.objects;
     fsw << "width" << opts.size.width << "height" << opts.size.height;
     fsw << "mono_fraction" << opts.mono_fraction << "seed" << static_cast<int>(opts.seed);
+    fsw << "cutouts" << opts.cutouts.generic_string() << "cutout_prob" << opts.cutout_prob;
+    fsw << "backgrounds" << opts.backgrounds.generic_string() << "background_prob" << opts.background_prob;
     fsw << "class_names" << "[";
     for (int c = 0; c < kFruitClassCount; ++c) {
         fsw << toString(static_cast<FruitClass>(c));

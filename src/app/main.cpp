@@ -89,6 +89,7 @@ constexpr const char* kKeys =
     "{record_format  |  | raw (fast, default) or png (one image per frame, slow)}"
     "{serve          |  | stream frames over TCP: PORT or HOST:PORT to listen on (receive with --source=net:HOST:PORT)}"
     "{ground_truth   |  | synthetic sources: write ground truth CSV to this file}"
+    "{cutouts        |  | synthetic sources: draw fruit as real photo cutouts from this folder (training/make_cutouts.py)}"
     "{frames n       |  | stop after this many frames}"
     "{headless       |  | run without a window}"
     "{view           |  | viewer: minimal (default; fruit boxes and a status line) or full (all tracks, info panel); v key switches}"
@@ -137,6 +138,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("record_format")) c.record_format = a.get<std::string>("record_format");
     if (a.has("serve")) c.serve = a.get<std::string>("serve");
     if (a.has("ground_truth")) c.ground_truth = a.get<std::string>("ground_truth");
+    if (a.has("cutouts")) c.cutouts = a.get<std::string>("cutouts");
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
     if (a.has("view")) c.view = a.get<std::string>("view");
@@ -192,6 +194,7 @@ int main(int argc, char** argv) {
     opts.camera.fps = cfg.camera_fps;
     opts.images_fps = cfg.images_fps;
     opts.ground_truth_csv = cfg.ground_truth;
+    opts.cutouts = cfg.cutouts;
     opts.optitrack.fps = static_cast<int>(cfg.camera_fps);
     opts.optitrack.exposure = cfg.optitrack_exposure;
     opts.optitrack.ir_intensity = cfg.optitrack_ir;

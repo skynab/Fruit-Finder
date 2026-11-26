@@ -508,6 +508,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--record_format=raw\|png` | `raw` (default): one `frames.bin`, fast enough for 500 fps; `png`: one image per frame, smaller but slow |
 | `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
 | `--ground_truth=FILE` | Synthetic sources: write per-frame ground truth CSV |
+| `--cutouts=DIR` | Synthetic sources: draw each fruit as a real photo cutout of its class from `DIR` (made by `training/make_cutouts.py`; see [training/README.md](training/README.md)) |
 | `--frames=N` | Stop after N frames |
 | `--headless` | No window; prints progress once a second |
 | `--view=minimal\|full` | Viewer style at start (default `minimal`); the **v** key switches |
@@ -598,6 +599,10 @@ textured background (`shaded: 0` gives the old flat look).
 | [tracking_lookalike](config/scenes/tracking_lookalike.yaml) | same-class fruit in different colours crossing (use `--detector=oracle`) |
 | [tracking_thrown_240](config/scenes/tracking_thrown_240.yaml) | juggled fruit at 240 fps with motion blur |
 | [highspeed_mono](config/scenes/highspeed_mono.yaml) | thrown fruit, 1280×1024 grayscale at 500 fps (OptiTrack-like) |
+
+Any scene can show real fruit instead of drawn ones: `--cutouts=data/cutouts` replaces
+each fruit with a photo cutout of its class (a scene file can also say `cutouts: DIR`).
+Make the cutouts first with `training/make_cutouts.py` ([training/README.md](training/README.md)).
 
 To render every scene into a replayable recording plus `ground_truth.csv` under
 `data/synthetic/` (git-ignored; ~2 GB for the default 300 frames per scene):

@@ -34,7 +34,10 @@ lists its dependencies' licenses in `/usr/share/doc/<package>/copyright`.
   `attribution.csv`. (It replaces FiftyOne, which bundles a MongoDB server that is not
   permissively licensed.)
 - **Synthetic data** from `fruitfinder_dataset` is generated in-house (no third-party
-  content).
+  content), except fruit pasted from photo cutouts (`--cutouts`): each cutout keeps the
+  license of the photo it was cut from. `training/make_cutouts.py` records the source
+  image, author, license and source page of every cutout in `cutouts.csv` (outlines from
+  Open Images' segmentation masks, CC BY 4.0, or OpenCV's GrabCut).
 
 ## Explicitly excluded
 

@@ -470,6 +470,20 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   path, and its training set needs grey images (converted Open Images photos as a
   start, then real frames from the cameras); orange/lemon/apple will need shape, size
   and texture cues or a colour camera.
+- **Cut-and-paste synthetic data (2026-11-26):** the drawn fruit are cartoons, so
+  `training/make_cutouts.py` cuts real fruit out of labelled photos (Open Images' own
+  masks via HTTP range reads of its zip files, GrabCut otherwise; whole, solid fruit
+  only, contact sheets for review) and `fruitfinder_dataset --cutouts=DIR
+  --backgrounds=DIR` pastes them into training images (`SynthShape::Sprite`: exact,
+  outline-tight boxes and visibility). From the Open Images train photos: 2,425 cutouts of
+  9 classes in ~9 minutes (none for blueberry). `fruitfinder --cutouts=DIR` shows any
+  synthetic scene with real fruit. With the CPU colour model on `tracking_crossing`
+  (150 frames), detection recall 0.40 drawn vs 0.38 cutouts, but per class it moves a
+  lot (lemon 0.12 → 0.87, banana 0.23 → 0.47, orange 0.93 → 0.39, apple 0.13 → 0.06):
+  with six fruit, which cutout a fruit gets decides the score, and Open Images' labels come
+  along (one "orange" cutout looks like a lemon). Not measured yet: whether pasted
+  images raise mAP on held-out real photos (fine-tune with and without them). Best
+  backgrounds: empty-scene frames from the real camera.
 - **Background detector (2026-11-25):** for the fixed-camera, plain-background set-up,
   `--detector=background` finds fruit without colour or learning: start-up median
   background, noise-adaptive difference threshold, blobs; ~1–3 ms per frame at ≤ 640 px

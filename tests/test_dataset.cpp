@@ -6,6 +6,7 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "fruitfinder/detection/synthetic_dataset.hpp"
 #include "test_utils.hpp"
@@ -122,4 +123,55 @@ TEST(SyntheticDataset, WritesCocoLayoutDeterministically) {
     // Same seed, same dataset.
     ASSERT_TRUE(generateSyntheticDataset(tmp.path() / "b", o).has_value());
     EXPECT_EQ(readFile(ann), readFile(tmp.path() / "b" / "annotations" / "instances_train2017.json"));
+}
+
+TEST(SyntheticDataset, PastesCutoutsOnBackgroundPhotos) {
+    test::TempDir tmp;
+    // One apple cutout and one background photo.
+    fs::create_directories(tmp.path() / "cut" / "apple");
+    cv::Mat cut(30, 30, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+    cv::circle(cut, {15, 15}, 13, cv::Scalar(20, 30, 200, 255), cv::FILLED);
+    ASSERT_TRUE(cv::imwrite((tmp.path() / "cut" / "apple" / "a.png").string(), cut));
+    fs::create_directories(tmp.path() / "bg");
+    cv::Mat bg(300, 400, CV_8UC3, cv::Scalar(10, 140, 60));
+    ASSERT_TRUE(cv::imwrite((tmp.path() / "bg" / "table.jpg").string(), bg));
+
+    DatasetOptions o = smallOptions();
+    o.cutouts = tmp.path() / "cut";
+    o.backgrounds = tmp.path() / "bg";
+    const auto assets = loadDatasetAssets(o);
+    ASSERT_TRUE(assets.has_value());
+    ASSERT_TRUE(assets->cutouts.has_value());
+    EXPECT_EQ(assets->backgrounds.size(), 1u);
+
+    cv::RNG rng(5);
+    int sprites = 0, apples = 0;
+    for (int i = 0; i < 20; ++i) {
+        const SynthScene s = randomTrainingScene(rng, o, false, &*assets);
+        ASSERT_EQ(s.background_image.size(), o.size);
+        // The background is the photo (green), not a drawn one.
+        const cv::Vec3b px = s.background_image.at<cv::Vec3b>(5, 5);
+        EXPECT_NEAR(px[1], 140, 10);
+        for (const auto& obj : s.objects) {
+            if (obj.label == "apple") {
+                ++apples;
+                EXPECT_EQ(obj.shape, SynthShape::Sprite);
+                EXPECT_FALSE(obj.sprite.empty());
+                EXPECT_NEAR(obj.size.width, obj.size.height, 0.01);  // photo's aspect kept
+                EXPECT_LE(obj.size.width, 2.f * 30.f + 0.01f);       // at most 2x upscaled
+                sprites += obj.shape == SynthShape::Sprite;
+            } else {
+                EXPECT_NE(obj.shape, SynthShape::Sprite);  // no cutouts for other classes
+            }
+        }
+        const TrainingSample t = renderTrainingSample(s, rng, o);
+        EXPECT_FALSE(t.image.empty());
+    }
+    EXPECT_GT(apples, 0);
+    EXPECT_EQ(sprites, apples);
+
+    DatasetOptions bad = o;
+    bad.cutouts = tmp.path() / "nowhere";  // a named but missing folder is an error
+    EXPECT_FALSE(loadDatasetAssets(bad).has_value());
+    EXPECT_FALSE(generateSyntheticDataset(tmp.path() / "out", bad).has_value());
 }

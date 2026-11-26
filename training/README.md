@@ -49,6 +49,7 @@ and grayscale.
 | Source | How | License notes |
 |---|---|---|
 | **Synthetic** | `fruitfinder_dataset --out=data/fruit_synth --count=20000 --preview=20` | generated here; no restrictions |
+| **Cut and paste** (real fruit in synthetic scenes) | `make_cutouts.py`, then `fruitfinder_dataset --cutouts=...`, below | cutouts keep their photo's license (Open Images: as above; attribution in `cutouts.csv`) |
 | **Open Images V7** (real photos of 9 classes; no blueberry) | `get_openimages.py`, below | annotations CC BY 4.0; images listed by Google as CC BY 2.0 — attribution needed (kept in `attribution.csv`); legal review before shipping weights |
 | **Your own footage** (most important) | record with `fruitfinder --record=...`, extract frames, label in CVAT or Label Studio, export COCO | yours |
 
@@ -102,6 +103,61 @@ python training/merge_coco.py data/fruit_all \
 ```
 
 Validate on **real** images from the target setup, never only on synthetic ones.
+
+### Real fruit in synthetic scenes (cut and paste)
+
+The drawn fruit of `fruitfinder_dataset` are cartoons: a model learns little from them that
+carries over to real photos. Pasting real fruit, cut out of labelled photos, onto
+backgrounds keeps what synthetic data is good at (exact labels, any number of images, any
+mix of grey, blur, scale and overlap) with fruit that look real.
+
+```sh
+# 1. Cut fruit out of the Open Images train photos (masks from Open Images where they
+#    exist, GrabCut for the rest). About 9 minutes on the dev PC; 240 MB.
+training/.venv/Scripts/python training/make_cutouts.py --out data/cutouts \
+    --coco data/openimages/train/labels.json:data/openimages/train/images \
+    --attribution data/openimages/train/attribution.csv --oi-masks train
+# 2. Look at data/cutouts/sheets/<class>.jpg and delete bad PNGs (file names are printed
+#    under each cutout).
+# 3. Paste them into training images.
+build/vs/RelWithDebInfo/fruitfinder_dataset --out=data/fruit_paste --count=20000 --preview=20 \
+    --cutouts=data/cutouts --backgrounds=data/backgrounds
+```
+
+- **Outlines.** Open Images has annotator-drawn masks for 8 of our classes (not pineapple
+  or blueberry); `--oi-masks` streams the 800 MB mask list and reads only the masks it needs
+  out of Google's zip files (HTTP range requests), so nothing large is stored. Other boxes
+  are cut with OpenCV's GrabCut, started from the box: no download, and it works for your
+  own labels too (any COCO file: `--coco labels.json:images`), but it cuts a fruit that looks
+  like its background badly, and bananas (a thin curve in a mostly empty box) so badly that
+  they are left out by default (`--no-grabcut-for`). Only whole fruit are used: boxes at the
+  image edge or overlapping another fruit are skipped, and the outline must fill its box and
+  be solid enough for its class.
+- **Result here** (Open Images train, 4,130 photos): 2,425 cutouts (1,673 from masks, 752
+  from GrabCut): apple 416, orange 430, lemon 363, grape 428, strawberry 441, banana 118,
+  pear 103, watermelon 86, pineapple 40. The mask cutouts are clean; GrabCut's grapes are
+  good, its pineapples are often poor. Open Images' labels come along: slices, carved
+  watermelons, chocolate strawberries, and the odd lemon-looking "orange". Delete what
+  should not teach the model. Blueberries still have no real source: they stay drawn.
+- **Never cut from your val photos** (here: the Open Images test split): the model would
+  see the val fruit in training and the val score would be too good.
+- **Backgrounds.** `--backgrounds=DIR` takes random crops of the photos in DIR (any
+  `*.jpg`/`*.png`, searched recursively). The best are frames of the real scene with no fruit
+  in it, from the real camera: record a few seconds with `fruitfinder --record=...` and
+  export frames. Background photos must not show unlabelled fruit. Without
+  `--backgrounds`, the drawn backgrounds are used.
+- **Mixing.** `--cutout_prob=P` pastes a cutout for that share of fruit (others are drawn);
+  `--background_prob=P` likewise for backgrounds. Each cutout is flipped and colour-jittered
+  at random, kept at its own aspect ratio, and never enlarged more than 2x; the usual
+  lighting jitter, motion blur and `--mono` share apply to the whole image.
+- **Not measured yet:** whether adding pasted images to the Open Images photos raises mAP on
+  held-out real photos. Check that before relying on it: fine-tune once with and once without
+  them and compare on `data/oi_cpu` / `data/oi_cpu_gray` (`train_cpu.py --eval-only`).
+
+The same cutouts make the synthetic tracking scenes look real: `fruitfinder
+--source=synthetic:SCENE --cutouts=data/cutouts` draws each fruit of a scene as a cutout of
+its class (chosen by the scene's seed, longest side = the fruit's length), with exact
+ground truth from the cutout's outline.
 
 ## 2. Train (needs an NVIDIA GPU)
 

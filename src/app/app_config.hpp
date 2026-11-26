@@ -26,6 +26,7 @@ struct AppConfig {
 
     // File-like sources
     double images_fps = 30.0;
+    std::string cutouts;           ///< synthetic: draw fruit as photo cutouts from this folder
     double speed = 1.0;  ///< playback speed; 0 = as fast as possible
     bool loop = false;
 

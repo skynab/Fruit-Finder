@@ -18,6 +18,7 @@ enum class SynthShape {
     Ellipse,  ///< apple, orange, blueberry, watermelon, … (size = full width x height)
     Banana,   ///< curved thick arc (size = length x thickness)
     Cluster,  ///< bunch of small berries, e.g. grapes (size = extent of the bunch)
+    Sprite,   ///< real fruit cut out of a photo (SynthObject::sprite, drawn at `size`)
 };
 
 /// Surface pattern for shaded rendering. Auto picks one from the label (watermelon ->
@@ -43,6 +44,8 @@ struct SynthObject {
     float spin_deg_s = 0.f;                 ///< rotation speed
     int cluster_count = 12;                 ///< berries per Cluster
     SynthTexture texture = SynthTexture::Auto;
+    cv::Mat sprite;                         ///< Sprite: BGRA image, alpha = outline (see
+                                            ///< cutouts.hpp); not in YAML
 
     SynthMotion motion = SynthMotion::Linear;
     cv::Point2f position{100.f, 100.f};     ///< start position (or circle centre), px
@@ -88,6 +91,8 @@ struct GroundTruth {
 [[nodiscard]] SynthScene defaultScene();
 
 /// Load a scene from YAML/JSON (cv::FileStorage format). Returns nullopt on error.
+/// A top-level `cutouts: DIR` draws every fruit that has cutouts in DIR as a real photo
+/// cutout (applyCutouts in cutouts.hpp); a missing DIR only warns.
 [[nodiscard]] std::optional<SynthScene> loadScene(const std::filesystem::path& path);
 
 /// Object centre at time @p t_s inside a frame of size @p frame.
@@ -135,6 +140,12 @@ public:
     void renderAt(double t_s, cv::Mat& bgr) const;
 
 private:
+    struct SpriteCache {
+        cv::Mat premul;                   // BGR8, multiplied by alpha, at the drawn size
+        cv::Mat alpha;                    // 8-bit
+        std::vector<cv::Point2f> hull;    // outline hull, relative to the centre, unrotated
+    };
+
     struct Berry {
         cv::Point2f offset;  // relative to cluster centre, unrotated
         float radius;
@@ -144,6 +155,8 @@ private:
     void drawObjectFlat(cv::Mat& img, size_t i, double t_s) const;
     void drawObjectShaded(cv::Mat& img, size_t i, double t_s) const;
     void drawShadow(cv::Mat& img, size_t i, double t_s) const;
+    /// Blend sprite @p i into @p img centred at @p c (img coordinates).
+    void drawSprite(cv::Mat& img, size_t i, cv::Point2f c, float angle_deg) const;
     /// Fill object @p i's shape with @p value into an 8-bit mask; @p c is its centre in mask
     /// coordinates.
     void drawObjectMask(cv::Mat& mask, size_t i, cv::Point2f c, float angle_deg,
@@ -156,6 +169,7 @@ private:
     std::filesystem::path gt_path_;
     std::ofstream gt_file_;
     std::vector<std::vector<Berry>> clusters_;  // per object (empty unless Cluster)
+    std::vector<SpriteCache> sprites_;          // per object (empty unless Sprite)
     std::vector<GroundTruth> last_gt_;
     int64_t index_ = 0;
     cv::Mat render_, accum_;

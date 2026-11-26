@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <opencv2/core.hpp>
 
 #include "fruitfinder/detection/fruit.hpp"
+#include "fruitfinder/sources/cutouts.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
 
 namespace fruitfinder {
@@ -27,7 +29,26 @@ struct DatasetOptions {
     uint64_t seed = 1;
     int preview = 0;               ///< also save the first N images with boxes drawn
                                    ///< (<out>/preview/) to check the labels by eye
+
+    // Real-photo material (empty = drawn fruit on drawn backgrounds only).
+    std::filesystem::path cutouts;     ///< photo cutouts, <dir>/<class>/*.png
+                                       ///< (training/make_cutouts.py)
+    double cutout_prob = 1.0;          ///< share of fruit pasted from a cutout when their
+                                       ///< class has cutouts (others are drawn)
+    std::filesystem::path backgrounds; ///< background photos (*.jpg, *.png), e.g. frames of
+                                       ///< the empty scene from the real camera
+    double background_prob = 1.0;      ///< share of images on a background photo
 };
+
+/// Real-photo material for a dataset, loaded once from DatasetOptions.
+struct DatasetAssets {
+    std::optional<CutoutLibrary> cutouts;
+    std::vector<std::filesystem::path> backgrounds;
+};
+
+/// Load the cutouts and background list named in @p opts. Returns nullopt (and logs) when a
+/// folder that was named is missing or empty.
+[[nodiscard]] std::optional<DatasetAssets> loadDatasetAssets(const DatasetOptions& opts);
 
 struct DatasetStats {
     int train_images = 0;
@@ -38,8 +59,11 @@ struct DatasetStats {
 
 /// A random scene for one training image (deterministic for a given @p rng state).
 /// Fruit are placed so that no fruit is more than ~35% covered by another, and each is
-/// mostly inside the image, so every visible fruit can be labelled.
-[[nodiscard]] SynthScene randomTrainingScene(cv::RNG& rng, const DatasetOptions& opts, bool mono);
+/// mostly inside the image, so every visible fruit can be labelled. With @p assets, fruit
+/// of classes that have cutouts are pasted from photos (randomly flipped, colour-jittered)
+/// and backgrounds are random crops of the background photos.
+[[nodiscard]] SynthScene randomTrainingScene(cv::RNG& rng, const DatasetOptions& opts, bool mono,
+                                             const DatasetAssets* assets = nullptr);
 
 /// Render one image + its labels from a scene: applies lighting/colour jitter, optional
 /// motion blur and the grayscale conversion. Boxes are clipped to the image.

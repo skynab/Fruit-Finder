@@ -4,8 +4,10 @@
 #include <fstream>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "fruitfinder/sources/cutouts.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
 #include "test_utils.hpp"
 
@@ -307,4 +309,130 @@ TEST(LoadScene, RejectsUnknownShape) {
         f << "%YAML:1.0\n---\nobjects:\n  - shape: hexagon\n";
     }
     EXPECT_FALSE(loadScene(path).has_value());
+}
+
+// ---------------------------------------------------------------- photo cutouts (sprites)
+
+namespace {
+
+/// A 40x20 BGRA test cutout: an opaque red 30x14 ellipse on a transparent margin.
+cv::Mat testCutout() {
+    cv::Mat img(20, 40, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+    cv::ellipse(img, cv::RotatedRect({19.5f, 9.5f}, {30.f, 14.f}, 0.f), cv::Scalar(0, 0, 255, 255),
+                cv::FILLED, cv::LINE_8);
+    return img;
+}
+
+SynthObject spriteObject(cv::Point2f pos, cv::Size2f size, float angle_deg) {
+    SynthObject o;
+    o.label = "apple";
+    o.shape = SynthShape::Sprite;
+    o.sprite = testCutout();
+    o.size = size;
+    o.angle_deg = angle_deg;
+    o.motion = SynthMotion::Circle;  // radius 0: stays at `position`
+    o.radius = 0.f;
+    o.position = pos;
+    return o;
+}
+
+}  // namespace
+
+TEST(SyntheticSource, SpriteBoxHugsTheOutlineNotTheImage) {
+    SynthScene s;
+    s.width = 320;
+    s.height = 240;
+    s.background = cv::Scalar::all(0);
+    s.shadows = false;
+    s.objects.push_back(spriteObject({160, 120}, {80, 40}, 30.f));  // drawn at 2x
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    Frame f;
+    ASSERT_TRUE(src.read(f));
+    cv::Mat ch[3];
+    cv::split(f.image, ch);
+    const cv::Rect drawn = cv::boundingRect(ch[2] > 127);
+    ASSERT_GT(drawn.area(), 0);
+    const cv::Rect2f truth = src.groundTruth()[0].box;
+    EXPECT_NEAR(drawn.x, truth.x, 2.0);
+    EXPECT_NEAR(drawn.y, truth.y, 2.0);
+    EXPECT_NEAR(drawn.width, truth.width, 3.0);
+    EXPECT_NEAR(drawn.height, truth.height, 3.0);
+    // The 60x28 ellipse rotated by 30 deg spans ~56 x ~43 px; the whole 80x40 image would
+    // span ~89 x ~75.
+    EXPECT_NEAR(truth.width, 56.0, 4.0);
+    EXPECT_NEAR(truth.height, 43.0, 4.0);
+    // Transparent pixels leave the background alone, opaque ones are the cutout's colour.
+    EXPECT_EQ(f.image.at<cv::Vec3b>(120, 160), cv::Vec3b(0, 0, 255));
+    EXPECT_EQ(f.image.at<cv::Vec3b>(10, 10), cv::Vec3b(0, 0, 0));
+}
+
+TEST(SyntheticSource, SpriteVisibilityUsesTheOutline) {
+    SynthScene s;
+    s.width = 300;
+    s.height = 200;
+    s.objects.push_back(spriteObject({100, 100}, {80, 40}, 0.f));
+    s.objects.push_back(spriteObject({160, 100}, {80, 40}, 0.f));  // in front, overlaps
+    s.objects.push_back(spriteObject({300, 150}, {80, 40}, 0.f));  // half off the right edge
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    const auto gt = src.groundTruthAt(0.0);
+    ASSERT_EQ(gt.size(), 3u);
+    // Ellipses 60 px wide, centres 60 px apart: they just touch, so the back one is all
+    // visible even though the cutout images (80 px wide) overlap.
+    EXPECT_GT(gt[0].visible, 0.97f);
+    EXPECT_FLOAT_EQ(gt[1].visible, 1.f);
+    EXPECT_NEAR(gt[2].visible, 0.5, 0.04);
+}
+
+TEST(Cutouts, LibraryLoadsAndAppliesByLabel) {
+    test::TempDir tmp;
+    EXPECT_FALSE(CutoutLibrary::load(tmp.path() / "missing").has_value());
+    EXPECT_FALSE(CutoutLibrary::load(tmp.path()).has_value());  // no cutouts yet
+    std::filesystem::create_directories(tmp.path() / "apple");
+    std::filesystem::create_directories(tmp.path() / "empty");
+    ASSERT_TRUE(cv::imwrite((tmp.path() / "apple" / "a.png").string(), testCutout()));
+    const auto lib = CutoutLibrary::load(tmp.path());
+    ASSERT_TRUE(lib.has_value());
+    EXPECT_TRUE(lib->has("apple"));
+    EXPECT_FALSE(lib->has("empty"));
+    EXPECT_EQ(lib->size(), 1u);
+    const cv::Mat c = loadCutout(lib->files("apple")[0]);
+    ASSERT_EQ(c.type(), CV_8UC4);
+    EXPECT_EQ(c.size(), cv::Size(40, 20));
+
+    SynthScene s = oneObjectScene(SynthMotion::Linear);
+    s.objects[0].size = {60, 50};
+    SynthObject banana;
+    banana.label = "banana";
+    banana.shape = SynthShape::Banana;
+    s.objects.push_back(banana);
+    EXPECT_EQ(applyCutouts(s, *lib), 1);
+    EXPECT_EQ(s.objects[0].shape, SynthShape::Sprite);
+    EXPECT_FLOAT_EQ(s.objects[0].size.width, 60.f);  // longest side kept, photo's aspect
+    EXPECT_FLOAT_EQ(s.objects[0].size.height, 30.f);
+    EXPECT_EQ(s.objects[1].shape, SynthShape::Banana);
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    Frame f;
+    EXPECT_TRUE(src.read(f));
+}
+
+TEST(LoadScene, CutoutsKeyDrawsPhotosAndMissingFolderOnlyWarns) {
+    test::TempDir tmp;
+    std::filesystem::create_directories(tmp.path() / "cut" / "orange");
+    ASSERT_TRUE(cv::imwrite((tmp.path() / "cut" / "orange" / "o.png").string(), testCutout()));
+    const auto write = [&](const char* name, const char* dir) {
+        std::ofstream f(tmp.path() / name);
+        f << "%YAML:1.0\n---\ncutouts: \"" << dir << "\"\nobjects:\n  - label: orange\n"
+             "  - label: apple\n";
+        return tmp.path() / name;
+    };
+    const auto scene = loadScene(write("a.yaml", "cut"));  // relative to the scene file
+    ASSERT_TRUE(scene.has_value());
+    EXPECT_EQ(scene->objects[0].shape, SynthShape::Sprite);
+    EXPECT_EQ(scene->objects[1].shape, SynthShape::Ellipse);
+    const auto fallback = loadScene(write("b.yaml", "nowhere"));
+    ASSERT_TRUE(fallback.has_value());
+    EXPECT_EQ(fallback->objects[0].shape, SynthShape::Ellipse);
 }

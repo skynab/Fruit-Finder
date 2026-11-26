@@ -38,6 +38,8 @@ struct SourceOptions {
     CameraOptions camera;                          ///< index is taken from the spec
     double images_fps = 30.0;                      ///< frame rate for image folders
     std::filesystem::path ground_truth_csv;        ///< synthetic only
+    std::filesystem::path cutouts;                 ///< synthetic only: draw fruit as these
+                                                   ///< photo cutouts (cutouts.hpp)
     OptiTrackOptions optitrack;                    ///< serial is taken from the spec
     NetworkSourceOptions network;                  ///< host/port are taken from the spec
 };

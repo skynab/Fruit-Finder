@@ -3,6 +3,8 @@
 //
 //   fruitfinder_dataset --out=data/fruit_synth --count=5000
 //   fruitfinder_dataset --out=data/fruit_synth_mono --count=5000 --mono=1.0
+//   fruitfinder_dataset --out=data/fruit_paste --count=5000 --cutouts=data/cutouts \
+//                       --backgrounds=data/backgrounds        # real fruit, real scenes
 
 #include <cstdio>
 #include <string>
@@ -31,7 +33,11 @@ int main(int argc, char** argv) {
         "{clutter  | 0.7               | probability of background clutter}"
         "{blur     | 0.3               | probability of motion blur}"
         "{seed     | 1                 | random seed (same seed = same dataset)}"
-        "{preview  | 0                 | also save the first N images with label boxes drawn}";
+        "{preview  | 0                 | also save the first N images with label boxes drawn}"
+        "{cutouts  |                   | folder of photo cutouts (<class>/*.png, training/make_cutouts.py)}"
+        "{cutout_prob | 1.0            | share of fruit pasted from cutouts when their class has some}"
+        "{backgrounds |                | folder of background photos, e.g. frames of the empty scene}"
+        "{background_prob | 1.0        | share of images on a background photo}";
     cv::CommandLineParser args(argc, argv, keys);
     args.about("Fruit-Finder synthetic dataset generator (COCO format)");
     if (args.has("help")) {
@@ -49,6 +55,10 @@ int main(int argc, char** argv) {
     o.blur = args.get<double>("blur");
     o.seed = static_cast<uint64_t>(args.get<int>("seed"));
     o.preview = args.get<int>("preview");
+    o.cutouts = args.get<std::string>("cutouts");
+    o.cutout_prob = args.get<double>("cutout_prob");
+    o.backgrounds = args.get<std::string>("backgrounds");
+    o.background_prob = args.get<double>("background_prob");
     const std::string out = args.get<std::string>("out");
     if (!args.check()) {
         args.printErrors();

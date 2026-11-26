@@ -6,6 +6,7 @@
 
 #include "fruitfinder/core/log.hpp"
 #include "fruitfinder/platform/udp_socket.hpp"
+#include "fruitfinder/sources/cutouts.hpp"
 #include "fruitfinder/sources/network_source.hpp"
 #include "fruitfinder/sources/replay_source.hpp"
 #include "fruitfinder/sources/synthetic_source.hpp"
@@ -158,6 +159,15 @@ FrameSourcePtr makeSource(const SourceSpec& spec, const SourceOptions& opts) {
                     return nullptr;
                 }
                 scene = std::move(*loaded);
+            }
+            if (!opts.cutouts.empty()) {
+                const auto lib = CutoutLibrary::load(opts.cutouts);
+                if (!lib) {
+                    return nullptr;
+                }
+                const int n = applyCutouts(scene, *lib);
+                logInfo(cv::format("Cutouts: %d of %zu fruit drawn from photos in %s", n,
+                                   scene.objects.size(), opts.cutouts.string().c_str()));
             }
             return std::make_unique<SyntheticSource>(std::move(scene), opts.ground_truth_csv);
         }

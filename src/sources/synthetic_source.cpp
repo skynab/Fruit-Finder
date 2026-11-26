@@ -8,6 +8,7 @@
 
 #include "fruitfinder/core/config_file.hpp"
 #include "fruitfinder/core/log.hpp"
+#include "fruitfinder/sources/cutouts.hpp"
 #include "synthetic_shading.hpp"
 
 namespace fs = std::filesystem;
@@ -57,6 +58,35 @@ std::vector<cv::Point2f> bananaSpine(const SynthObject& o, cv::Point2f c, float 
         pts.push_back(c + rotate(local, angle_deg));
     }
     return pts;
+}
+
+/// Where a sprite of @p size, centred at @p c and rotated by @p angle_deg, lands: its
+/// integer bounds, and the affine map from sprite pixels to coordinates relative to them.
+struct SpritePlacement {
+    cv::Rect bounds;
+    cv::Matx23d map;
+};
+
+SpritePlacement placeSprite(cv::Size size, cv::Point2f c, float angle_deg) {
+    const double a = angle_deg * std::numbers::pi / 180.0;
+    const double cs = std::cos(a);
+    const double sn = std::sin(a);
+    const double hw = 0.5 * size.width;
+    const double hh = 0.5 * size.height;
+    const double ex = std::abs(hw * cs) + std::abs(hh * sn);
+    const double ey = std::abs(hw * sn) + std::abs(hh * cs);
+    SpritePlacement p;
+    const int x0 = static_cast<int>(std::floor(c.x - ex)) - 1;
+    const int y0 = static_cast<int>(std::floor(c.y - ey)) - 1;
+    p.bounds = cv::Rect(x0, y0, static_cast<int>(std::ceil(c.x + ex)) + 2 - x0,
+                        static_cast<int>(std::ceil(c.y + ey)) + 2 - y0);
+    // Sprite pixel (u, v) -> c + R * (u - cu, v - cv), then relative to the bounds.
+    const double cu = 0.5 * (size.width - 1);
+    const double cv0 = 0.5 * (size.height - 1);
+    const double tx = c.x - (cs * cu - sn * cv0) - x0;
+    const double ty = c.y - (sn * cu + cs * cv0) - y0;
+    p.map = cv::Matx23d(cs, -sn, tx, sn, cs, ty);
+    return p;
 }
 
 }  // namespace
@@ -332,6 +362,22 @@ std::optional<SynthScene> loadScene(const fs::path& path) {
             s.objects.push_back(o);
         }
     }
+    const std::string cutouts = readString(root, "cutouts", "");
+    if (!cutouts.empty()) {
+        std::error_code ec;
+        fs::path dir(cutouts);
+        if (!fs::is_directory(dir, ec) && fs::is_directory(path.parent_path() / dir, ec)) {
+            dir = path.parent_path() / dir;  // relative to the scene file
+        }
+        if (fs::is_directory(dir, ec)) {
+            if (auto lib = CutoutLibrary::load(dir)) {
+                applyCutouts(s, *lib);
+            }
+        } else {
+            logWarn("Scene " + path.string() + ": cutout folder '" + cutouts +
+                    "' not found, drawing fruit shapes instead");
+        }
+    }
     return s;
 }
 
@@ -366,6 +412,49 @@ bool SyntheticSource::open() {
                 {{ax * r * std::cos(a), ay * r * std::sin(a)},
                  berry_r * rng.uniform(0.85f, 1.1f),
                  o.color + cv::Scalar(shade, shade, shade)});
+        }
+    }
+    sprites_.assign(scene_.objects.size(), {});
+    for (size_t i = 0; i < scene_.objects.size(); ++i) {
+        const SynthObject& o = scene_.objects[i];
+        if (o.shape != SynthShape::Sprite || o.sprite.empty() || o.sprite.type() != CV_8UC4) {
+            continue;
+        }
+        // Scale once to the drawn size; frames then only rotate and blend.
+        const cv::Size sz(std::max(1, static_cast<int>(std::lround(o.size.width))),
+                          std::max(1, static_cast<int>(std::lround(o.size.height))));
+        cv::Mat scaled;
+        const bool shrink = sz.area() < o.sprite.size().area();
+        cv::resize(o.sprite, scaled, sz, 0, 0, shrink ? cv::INTER_AREA : cv::INTER_LINEAR);
+        SpriteCache& sc = sprites_[i];
+        std::vector<cv::Mat> ch;
+        cv::split(scaled, ch);
+        sc.alpha = ch[3];
+        cv::Mat bgr;
+        cv::merge(std::vector<cv::Mat>{ch[0], ch[1], ch[2]}, bgr);
+        cv::Mat a3;
+        cv::merge(std::vector<cv::Mat>{sc.alpha, sc.alpha, sc.alpha}, a3);
+        cv::multiply(bgr, a3, sc.premul, 1.0 / 255.0);  // premultiplied: no dark fringe
+        cv::Mat solid;
+        cv::threshold(sc.alpha, solid, 127, 255, cv::THRESH_BINARY);
+        std::vector<std::vector<cv::Point>> contours;
+        cv::findContours(solid, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+        std::vector<cv::Point> all;
+        for (const auto& ct : contours) {
+            all.insert(all.end(), ct.begin(), ct.end());
+        }
+        if (!all.empty()) {
+            std::vector<cv::Point> hull;
+            cv::convexHull(all, hull);
+            const cv::Point2f centre(0.5f * static_cast<float>(sz.width - 1),
+                                     0.5f * static_cast<float>(sz.height - 1));
+            // Pixel corners, not centres: a pixel spans +-0.5 around its coordinate.
+            for (const auto& p : hull) {
+                for (const cv::Point2f d : {cv::Point2f(-0.5f, -0.5f), cv::Point2f(0.5f, -0.5f),
+                                            cv::Point2f(0.5f, 0.5f), cv::Point2f(-0.5f, 0.5f)}) {
+                    sc.hull.push_back(cv::Point2f(p) + d - centre);
+                }
+            }
         }
     }
     if (!scene_.background_image.empty()) {
@@ -471,6 +560,28 @@ std::vector<GroundTruth> SyntheticSource::groundTruthAt(double t) const {
                 }
                 break;
             }
+            case SynthShape::Sprite: {
+                std::vector<cv::Point2f> corners;
+                const std::vector<cv::Point2f>* pts = nullptr;
+                if (i < sprites_.size() && !sprites_[i].hull.empty()) {
+                    pts = &sprites_[i].hull;  // the fruit's outline, not the image corners
+                } else {
+                    const float hw = o.size.width / 2.f;
+                    const float hh = o.size.height / 2.f;
+                    corners = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+                    pts = &corners;
+                }
+                x0 = y0 = 1e9f;
+                x1 = y1 = -1e9f;
+                for (const auto& d : *pts) {
+                    const cv::Point2f p = gt.center + rotate(d, gt.angle_deg);
+                    x0 = std::min(x0, p.x);
+                    x1 = std::max(x1, p.x);
+                    y0 = std::min(y0, p.y);
+                    y1 = std::max(y1, p.y);
+                }
+                break;
+            }
         }
         gt.box = cv::Rect2f(x0, y0, x1 - x0, y1 - y0);
         out.push_back(gt);
@@ -565,6 +676,25 @@ void SyntheticSource::drawObjectMask(cv::Mat& mask, size_t i, cv::Point2f c, flo
                 cv::ellipse(mask, cv::RotatedRect(c, o.size, ang), v, cv::FILLED, cv::LINE_8);
             }
             break;
+        case SynthShape::Sprite: {
+            if (i >= sprites_.size() || sprites_[i].alpha.empty()) {
+                cv::ellipse(mask, cv::RotatedRect(c, o.size, ang), v, cv::FILLED, cv::LINE_8);
+                break;
+            }
+            const SpritePlacement p = placeSprite(sprites_[i].alpha.size(), c, ang);
+            const cv::Rect r = p.bounds & cv::Rect(cv::Point(), mask.size());
+            if (r.area() <= 0) {
+                break;
+            }
+            cv::Matx23d m = p.map;
+            m(0, 2) -= r.x - p.bounds.x;
+            m(1, 2) -= r.y - p.bounds.y;
+            cv::Mat a;
+            cv::warpAffine(sprites_[i].alpha, a, m, r.size(), cv::INTER_LINEAR,
+                           cv::BORDER_CONSTANT, cv::Scalar(0));
+            mask(r).setTo(v, a > 127);
+            break;
+        }
     }
 }
 
@@ -613,6 +743,9 @@ void SyntheticSource::drawObjectFlat(cv::Mat& img, size_t i, double t) const {
             }
             break;
         }
+        case SynthShape::Sprite:
+            drawSprite(img, i, c, ang);
+            break;
     }
 }
 
@@ -644,6 +777,47 @@ void SyntheticSource::drawObjectShaded(cv::Mat& img, size_t i, double t) const {
                                             SynthTexture::Smooth, seed + (++k));
             }
             break;
+        }
+        case SynthShape::Sprite:
+            drawSprite(img, i, c, ang);  // a photo already has its own shading
+            break;
+    }
+}
+
+void SyntheticSource::drawSprite(cv::Mat& img, size_t i, cv::Point2f c, float ang) const {
+    const SynthObject& o = scene_.objects[i];
+    if (i >= sprites_.size() || sprites_[i].premul.empty()) {
+        // Not opened yet or no image: a plain ellipse keeps the object visible.
+        cv::ellipse(img, cv::RotatedRect(c, o.size, ang), o.color, cv::FILLED, cv::LINE_AA);
+        return;
+    }
+    const SpriteCache& sc = sprites_[i];
+    const SpritePlacement p = placeSprite(sc.alpha.size(), c, ang);
+    const cv::Rect r = p.bounds & cv::Rect(cv::Point(), img.size());
+    if (r.area() <= 0) {
+        return;
+    }
+    cv::Matx23d m = p.map;
+    m(0, 2) -= r.x - p.bounds.x;
+    m(1, 2) -= r.y - p.bounds.y;
+    cv::Mat col;
+    cv::Mat a;
+    cv::warpAffine(sc.premul, col, m, r.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT,
+                   cv::Scalar::all(0));
+    cv::warpAffine(sc.alpha, a, m, r.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT,
+                   cv::Scalar(0));
+    for (int y = 0; y < r.height; ++y) {
+        auto* d = img.ptr<cv::Vec3b>(r.y + y) + r.x;
+        const auto* s = col.ptr<cv::Vec3b>(y);
+        const uchar* al = a.ptr<uchar>(y);
+        for (int x = 0; x < r.width; ++x) {
+            const int k = 255 - al[x];
+            if (k == 255) {
+                continue;
+            }
+            for (int ch = 0; ch < 3; ++ch) {
+                d[x][ch] = cv::saturate_cast<uchar>((d[x][ch] * k + 127) / 255 + s[x][ch]);
+            }
         }
     }
 }
