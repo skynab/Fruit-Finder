@@ -74,6 +74,11 @@ public:
     bool load();
 
     std::vector<Detection> detect(const Frame& frame) override;
+    /// Same at network input size @p input (multiples of 32; YOLOX exports run at any size),
+    /// e.g. small crops at a small size, which costs roughly in proportion to its area. Each
+    /// size gets its own loaded copy of the network: OpenCV re-plans a network whenever its
+    /// input shape changes, which costs more than a small inference, so use a few fixed sizes.
+    std::vector<Detection> detect(const Frame& frame, cv::Size input);
     /// Grayscale frames are expanded to 3 channels, so every format is accepted (COCO
     /// models are trained on colour, so expect lower accuracy on grayscale).
     [[nodiscard]] bool supports(PixelFormat) const override { return true; }
@@ -87,6 +92,9 @@ public:
 private:
     DnnConfig cfg_;
     cv::dnn::Net net_;
+    std::vector<std::pair<cv::Size, cv::dnn::Net>> sized_nets_;  ///< other input sizes
+    [[nodiscard]] cv::dnn::Net* netFor(cv::Size input);
+    [[nodiscard]] cv::dnn::Net readNet() const;
     cv::Mat bgr_, input_, blob_;
     bool shape_warned_ = false;
 };

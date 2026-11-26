@@ -202,8 +202,11 @@ bool DnnDetector::load() {
                  " (download with: cmake -P tools/download_models.cmake)");
         return false;
     }
+    if (cfg_.backend != "cpu" && cfg_.backend != "cuda") {
+        logWarn("Unknown DNN backend '" + cfg_.backend + "', using cpu");
+    }
     try {
-        net_ = cv::dnn::readNetFromONNX(cfg_.model.string());
+        net_ = readNet();
     } catch (const cv::Exception& e) {
         logError("Could not load model " + cfg_.model.string() + ": " + e.what());
         return false;
@@ -212,17 +215,37 @@ bool DnnDetector::load() {
         logError("Could not load model " + cfg_.model.string());
         return false;
     }
-    if (cfg_.backend == "cuda") {
-        net_.setPreferableBackend(cv::dnn::DNN_BACKEND_CUDA);
-        net_.setPreferableTarget(cv::dnn::DNN_TARGET_CUDA);
-    } else {
-        if (cfg_.backend != "cpu") {
-            logWarn("Unknown DNN backend '" + cfg_.backend + "', using cpu");
-        }
-        net_.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-        net_.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-    }
     return true;
+}
+
+cv::dnn::Net DnnDetector::readNet() const {
+    cv::dnn::Net net = cv::dnn::readNetFromONNX(cfg_.model.string());
+    if (cfg_.backend == "cuda") {
+        net.setPreferableBackend(cv::dnn::DNN_BACKEND_CUDA);
+        net.setPreferableTarget(cv::dnn::DNN_TARGET_CUDA);
+    } else {
+        net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
+        net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
+    }
+    return net;
+}
+
+cv::dnn::Net* DnnDetector::netFor(cv::Size input) {
+    if (input == cfg_.input_size) {
+        return &net_;
+    }
+    for (auto& [size, net] : sized_nets_) {
+        if (size == input) {
+            return &net;
+        }
+    }
+    try {
+        sized_nets_.emplace_back(input, readNet());
+    } catch (const cv::Exception& e) {
+        logError("Could not load model " + cfg_.model.string() + ": " + e.what());
+        return nullptr;
+    }
+    return &sized_nets_.back().second;
 }
 
 std::string DnnDetector::name() const {
@@ -231,8 +254,16 @@ std::string DnnDetector::name() const {
 }
 
 std::vector<Detection> DnnDetector::detect(const Frame& frame) {
+    return detect(frame, cfg_.input_size);
+}
+
+std::vector<Detection> DnnDetector::detect(const Frame& frame, cv::Size input) {
     std::vector<Detection> out;
-    if (frame.image.empty() || net_.empty()) {
+    if (frame.image.empty() || net_.empty() || input.width <= 0 || input.height <= 0) {
+        return out;
+    }
+    cv::dnn::Net* net = netFor(input);
+    if (!net) {
         return out;
     }
     const cv::Mat* img = &frame.image;
@@ -241,11 +272,11 @@ std::vector<Detection> DnnDetector::detect(const Frame& frame) {
         img = &bgr_;
     }
     const LetterboxInfo lb =
-        letterbox(*img, cfg_.input_size, cfg_.letterbox_center, cfg_.pad_value, input_);
+        letterbox(*img, input, cfg_.letterbox_center, cfg_.pad_value, input_);
     cv::dnn::blobFromImage(input_, blob_, cfg_.input_scale, cv::Size(), cv::Scalar(),
                            cfg_.swap_rb, false, CV_32F);
-    net_.setInput(blob_);
-    cv::Mat raw = net_.forward();
+    net->setInput(blob_);
+    cv::Mat raw = net->forward();
 
     // Expect [1, anchors, 5 + classes].
     cv::Mat pred;
@@ -268,7 +299,7 @@ std::vector<Detection> DnnDetector::detect(const Frame& frame) {
     const cv::Rect2f image_rect(0.f, 0.f, static_cast<float>(frame.image.cols),
                                 static_cast<float>(frame.image.rows));
     for (const RawDetection& r :
-         decodeYoloX(pred, cfg_.input_size, cfg_.outputs_decoded, cfg_.score_threshold)) {
+         decodeYoloX(pred, input, cfg_.outputs_decoded, cfg_.score_threshold)) {
         const auto idx = static_cast<size_t>(r.class_id);
         const auto cls = idx < cfg_.class_names.size() ? parseFruitClass(cfg_.class_names[idx])
                                                        : std::nullopt;

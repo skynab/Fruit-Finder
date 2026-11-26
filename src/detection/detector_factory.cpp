@@ -7,6 +7,7 @@
 #include "fruitfinder/detection/background_detector.hpp"
 #include "fruitfinder/detection/classical_detector.hpp"
 #include "fruitfinder/detection/dnn_detector.hpp"
+#include "fruitfinder/detection/motion_gated_detector.hpp"
 
 namespace fs = std::filesystem;
 
@@ -38,6 +39,19 @@ DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog, boo
     if (spec == "classical") {
         return std::make_unique<ClassicalDetector>(catalog);
     }
+    if (spec.rfind("motion:", 0) == 0) {
+        DetectorPtr inner = makeDetector(spec.substr(7), catalog, ok);
+        if (!ok) {
+            return nullptr;
+        }
+        if (!inner) {
+            logError("--detector=motion:SPEC needs a detector after 'motion:' (e.g. "
+                     "motion:dnn:config/models/yolox_s_coco.yaml)");
+            ok = false;
+            return nullptr;
+        }
+        return std::make_unique<MotionGatedDetector>(std::move(inner));
+    }
     if (spec == "background") {
         return std::make_unique<BackgroundDetector>(BackgroundDetector::Options{}, catalog);
     }
@@ -60,7 +74,7 @@ DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog, boo
         return makeDnn(std::move(*cfg), ok);
     }
     logError("Unknown detector '" + std::string(spec) +
-             "' (use none, classical, background, dnn:MODEL.yaml or MODEL.onnx)");
+             "' (use none, classical, background, dnn:MODEL.yaml, MODEL.onnx or motion:SPEC)");
     ok = false;
     return nullptr;
 }

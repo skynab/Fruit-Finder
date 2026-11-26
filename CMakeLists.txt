@@ -112,6 +112,7 @@ add_library(fruitfinder_detection
     src/detection/dnn_detector.cpp
     src/detection/eval.cpp
     src/detection/mono_switch_detector.cpp
+    src/detection/motion_gated_detector.cpp
     src/detection/fruit.cpp
     src/detection/fruit_shape.cpp
     src/detection/oracle_detector.cpp

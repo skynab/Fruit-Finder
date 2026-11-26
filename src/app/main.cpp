@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -29,6 +30,7 @@
 #include "fruitfinder/detection/dnn_detector.hpp"
 #include "fruitfinder/detection/detector_factory.hpp"
 #include "fruitfinder/detection/mono_switch_detector.hpp"
+#include "fruitfinder/detection/motion_gated_detector.hpp"
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/detection/oracle_detector.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
@@ -64,7 +66,7 @@ constexpr const char* kKeys =
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
-    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, or oracle (synthetic only)}"
+    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC (fixed camera: SPEC only where things move), or oracle (synthetic only)}"
     "{mono_detector  |  | detector for grayscale frames (Mono on, mono cameras), e.g. a grayscale-trained dnn:MODEL.yaml}"
     "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
     "{eval           |  | synthetic sources: score detections and tracks against ground truth}"
@@ -255,8 +257,14 @@ int main(int argc, char** argv) {
         if (!detector_ok || !mono_det) {
             return 2;
         }
-        detector = std::make_unique<MonoSwitchDetector>(std::move(detector), std::move(mono_det));
+        // With motion:SPEC the switch goes inside, so one background model serves both.
+        if (auto* gate = dynamic_cast<MotionGatedDetector*>(detector.get())) {
+            gate->setInner(std::make_unique<MonoSwitchDetector>(gate->takeInner(), std::move(mono_det)));
+        } else {
+            detector = std::make_unique<MonoSwitchDetector>(std::move(detector), std::move(mono_det));
+        }
     }
+    auto* motion_gate = dynamic_cast<MotionGatedDetector*>(detector.get());
     // Filter (fruit class, confidence cutoff, count) in front of everything that consumes
     // detections (tracker, outputs, eval); the viewer's sliders change it while running.
     DetectionFilter* filter = nullptr;
@@ -274,17 +282,17 @@ int main(int argc, char** argv) {
             return 2;
         }
         // The model's own threshold becomes a low floor so the cutoff can go below it.
-        const auto lowerFloor = [](IDetector& d) {
+        const std::function<void(IDetector&)> lowerFloor = [&](IDetector& d) {
             if (auto* dnn = dynamic_cast<DnnDetector*>(&d)) {
                 dnn->setScoreThreshold(std::min(dnn->config().score_threshold, kDnnScoreFloor));
+            } else if (auto* sw = dynamic_cast<MonoSwitchDetector*>(&d)) {
+                lowerFloor(sw->colour());
+                lowerFloor(sw->mono());
+            } else if (auto* gate = dynamic_cast<MotionGatedDetector*>(&d)) {
+                lowerFloor(gate->inner());
             }
         };
-        if (auto* sw = dynamic_cast<MonoSwitchDetector*>(detector.get())) {
-            lowerFloor(sw->colour());
-            lowerFloor(sw->mono());
-        } else {
-            lowerFloor(*detector);
-        }
+        lowerFloor(*detector);
         auto filtered = std::make_unique<DetectionFilter>(std::move(detector));
         filter = filtered.get();
         filter->setOnly(only);
@@ -580,6 +588,9 @@ int main(int argc, char** argv) {
                                nsToSeconds(frame.t_ns), shown_fps.fps(), source_fps.fps());
                 if (detector) {
                     msg += cv::format("  detect %.1f ms, %zu fruit", detect_ms, detections.size());
+                    if (motion_gate) {
+                        msg += "  " + motionStatus(motion_gate->lastStats());
+                    }
                 }
                 if (cfg.track) {
                     msg += cv::format("  track %.2f ms, %zu tracks", track_ms,
@@ -641,6 +652,9 @@ int main(int argc, char** argv) {
                 if (detector) {
                     lines.push_back(cv::format("%s: %.1f ms, %zu detections", detector->name().c_str(),
                                                detect_ms, detections.size()));
+                    if (motion_gate) {
+                        lines.push_back("motion gate: " + motionStatus(motion_gate->lastStats()));
+                    }
                 }
                 if (filter) {
                     lines.push_back("filter: " + filterDescription(*filter));
@@ -760,6 +774,9 @@ int main(int argc, char** argv) {
                        elapsed > 0 ? static_cast<double>(frames_read) / elapsed : 0.0));
     if (detector) {
         logInfo(cv::format("Average detector time: %.1f ms per frame", detect_ms));
+        if (motion_gate) {
+            logInfo(motionSummary(motion_gate->totals()));
+        }
     }
     if (cfg.eval) {
         logInfo(evaluator.report());

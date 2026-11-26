@@ -5,6 +5,7 @@
 #include <string>
 
 #include "fruitfinder/detection/detection_filter.hpp"
+#include "fruitfinder/detection/motion_gated_detector.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
 #include "fruitfinder/viz/overlay.hpp"
 #include "fruitfinder/viz/viewer.hpp"
@@ -43,6 +44,16 @@ void cycleFruit(Viewer& viewer, DetectionFilter& filter);
 
 /// Status-line part, e.g. "2 apple (max 3) | conf >= 30%".
 [[nodiscard]] std::string filterStatus(const DetectionFilter& filter, size_t shown);
+
+/// The motion gate in @p detector (directly or behind a DetectionFilter), or nullptr.
+[[nodiscard]] MotionGatedDetector* findMotionGate(IDetector* detector);
+
+/// "3 moving, 2 crops (9%)" / "4 moving, full frame" / "nothing moving" (+ static dropped).
+[[nodiscard]] std::string motionStatus(const MotionGatedDetector::Stats& s);
+
+/// End-of-run summary: how often the gate skipped, cropped or ran full frames, and the
+/// network work done compared with a full-frame pass on every frame.
+[[nodiscard]] std::string motionSummary(const MotionGatedDetector::Totals& t);
 
 // ---- Mono toggle: simulate a grayscale camera (OptiTrack) on a colour source -------------
 

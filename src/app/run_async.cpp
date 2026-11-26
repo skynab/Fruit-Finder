@@ -188,6 +188,9 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                     lines.push_back(cv::format("latency p50 %.2f ms  p99 %.2f ms   detector %.0f ms",
                                                s.frame_latency.p50_ms, s.frame_latency.p99_ms,
                                                s.detector_latency.p50_ms));
+                    if (const auto* gate = findMotionGate(&detector)) {
+                        lines.push_back("motion gate: " + motionStatus(gate->lastStats()));
+                    }
                     lines.push_back(cv::format("%s   (q quit, o overlay, g truth)",
                                                detector.name().c_str()));
                     drawInfoPanel(view, lines);
@@ -232,6 +235,9 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     }
     pipeline.wait();
     viewer.reset();
+    if (const auto* gate = findMotionGate(&detector)) {
+        logInfo(motionSummary(gate->totals()));
+    }
 
     if (pipeline.stats().captured == 0) {
         logError("No frames received. If this is a camera: is another app using it? Is camera "

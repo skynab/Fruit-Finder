@@ -121,6 +121,7 @@ void BackgroundDetector::learn(const cv::Mat& smallf, double dt_s) {
 
 std::vector<Detection> BackgroundDetector::detect(const Frame& frame) {
     std::vector<Detection> out;
+    mask_valid_ = false;
     const cv::Mat& image = frame.image;
     if (image.empty() || image.depth() != CV_8U ||
         (image.channels() != 1 && image.channels() != 3)) {
@@ -193,6 +194,7 @@ std::vector<Detection> BackgroundDetector::detect(const Frame& frame) {
     }
     cv::morphologyEx(mask_, mask_, cv::MORPH_OPEN, kernel_open_);
     cv::morphologyEx(mask_, mask_, cv::MORPH_CLOSE, kernel_close_);
+    mask_valid_ = true;
 
     // ---- blobs
     std::vector<std::vector<cv::Point>> contours;

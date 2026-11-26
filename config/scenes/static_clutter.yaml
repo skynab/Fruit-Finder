@@ -1,0 +1,76 @@
+%YAML:1.0
+---
+# Fixed-camera test with clutter: the fruit of tracking_crossing move, while fruit
+# look-alikes that never move sit around the edge (a fruit picture on the wall, a ball,
+# a toy). They are drawn but are not fruit (their labels are not fruit names), so any
+# detection on them counts as a false positive. The motion gate drops them:
+#   fruitfinder --source=synthetic:config/scenes/static_clutter.yaml --detector=dnn:config/models/yolox_s_coco.yaml --track --eval
+#   ... --detector=motion:dnn:config/models/yolox_s_coco.yaml
+
+width: 960
+height: 540
+fps: 30
+duration_s: 20
+background: [80, 85, 90]
+background_texture: 0.4
+noise_sigma: 2.0
+seed: 11
+
+objects:
+  # Still look-alikes (not fruit)
+  - label: decoy_orange
+    size: [64, 64]
+    color: [20, 140, 250]
+    texture: peel
+    position: [900, 500]
+    velocity: [0, 0]
+  - label: decoy_banana
+    shape: banana
+    size: [150, 34]
+    color: [40, 220, 240]
+    position: [110, 60]
+    velocity: [0, 0]
+  - label: decoy_apple
+    size: [62, 58]
+    color: [40, 40, 190]
+    position: [910, 330]
+    velocity: [0, 0]
+  - label: decoy_lemon
+    size: [66, 48]
+    color: [60, 230, 245]
+    position: [50, 300]
+    velocity: [0, 0]
+
+  # Moving fruit, as in tracking_crossing
+  - label: apple
+    size: [64, 60]
+    color: [40, 40, 190]
+    position: [120, 200]
+    velocity: [140, 0]
+  - label: apple
+    size: [64, 60]
+    color: [45, 35, 200]
+    position: [840, 200]
+    velocity: [-140, 0]
+  - label: orange
+    size: [62, 62]
+    color: [20, 140, 250]
+    position: [150, 420]
+    velocity: [120, -60]
+  - label: orange
+    size: [62, 62]
+    color: [25, 135, 245]
+    position: [810, 420]
+    velocity: [-120, -60]
+  - label: banana
+    shape: banana
+    size: [160, 36]
+    color: [40, 220, 240]
+    spin_deg_s: 25
+    position: [480, 80]
+    velocity: [30, 110]
+  - label: lemon
+    size: [68, 50]
+    color: [60, 230, 245]
+    position: [700, 470]
+    velocity: [-90, -100]

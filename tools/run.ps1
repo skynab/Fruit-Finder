@@ -60,6 +60,12 @@
 .PARAMETER Test
     Build, then run the unit tests (ctest) instead of fruitfinder.
 
+.PARAMETER Motion
+    Fixed camera: the detector only looks where something moved against a learned picture
+    of the empty scene (small crops, so it runs much faster), and detections on things that
+    never move are dropped (fruit pictures, look-alikes). Fruit lying still from the start are
+    not found. Same as --detector=motion:SPEC.
+
 .PARAMETER Sync
     Live sources (webcam, net:, optitrack) use the async pipeline by default, so the view
     stays at the camera's frame rate with a slow detector. -Sync runs them synchronously
@@ -103,6 +109,7 @@ param(
     [switch]$NoBuild,
     [switch]$Test,
     [switch]$Sync,
+    [switch]$Motion,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ExtraArgs
 )
@@ -240,7 +247,8 @@ try {
 
     # ---------------------------------------------------------------- run
     if ($Webcam) { $Source = "webcam:0" }
-    $runArgs = @("--source=$Source", "--detector=$detArg", "--track")
+    $detSpec = if ($Motion -and $detArg -ne "none") { "motion:$detArg" } else { $detArg }
+    $runArgs = @("--source=$Source", "--detector=$detSpec", "--track")
     # Live sources run the async pipeline: the tracker follows the fruit at the camera's
     # frame rate while a slow detector (YOLOX-S: ~0.3 s per frame on a CPU) runs beside it.
     # Files and synthetic scenes stay synchronous (every frame in order, repeatable scores).

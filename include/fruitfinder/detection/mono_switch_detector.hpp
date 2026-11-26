@@ -20,6 +20,10 @@ public:
     /// Name of the detector that handled the latest frame (both until the first frame).
     [[nodiscard]] std::string name() const override;
 
+    /// The detector for frames of @p format (and remember it for name()); for callers that
+    /// run it themselves, such as MotionGatedDetector on crops.
+    IDetector& pick(PixelFormat format);
+
     [[nodiscard]] IDetector& colour() { return *colour_; }
     [[nodiscard]] IDetector& mono() { return *mono_; }
 

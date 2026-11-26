@@ -485,6 +485,14 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   `models/fruit_yolox_tiny.onnx`; results to be filled in. `--mono_detector=SPEC` sends Mono8
   frames to a second detector (`MonoSwitchDetector`), and `tools\run.cmd` uses the fruit model
   for grey frames automatically when it exists, so the viewer's Mono switch changes model too.
+- **Motion gate (2026-11-26):** `--detector=motion:SPEC` (`MotionGatedDetector`, `run.cmd
+  -Motion`) uses the background detector's blobs to run the DNN only on windows ~3x each
+  blob, at fixed network sizes (128/192/256/384 px or the model's; one loaded net per size,
+  since OpenCV re-plans a net on every input-shape change), and drops detections whose box
+  did not move (>= 15 % foreground). Falls back to one full-frame pass when the windows
+  would cost > 60 % of one, skips the DNN when nothing moves. YOLOX-S: static_clutter MOTA
+  0.39 -> 0.59 (FP 196 -> 57, same recall); tracking_thrown_240 ~830 -> ~230 ms/frame, same
+  accuracy. 2x windows lost recall (context matters to the model). Still fruit are not seen.
 
 ### Phase 5 — High-rate architecture
 - **Buffer pool + SPSC ring buffers:** preallocated frame buffers, no heap allocation in

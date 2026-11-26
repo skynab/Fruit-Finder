@@ -200,6 +200,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `dnn:config/models/fruit_yolox_s.yaml` | custom YOLOX for all 10 fruit, colour + grayscale — you train it (see [training/README.md](training/README.md)) |
 | `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
 | `background` | anything that moves in front of a fixed camera and a learned picture of the empty scene. Grayscale or colour, ~1–3 ms per frame. Reports *where* fruit are, not which (class `unknown`); still fruit are not found. See *Background detector* below |
+| `motion:SPEC` | fixed camera: runs SPEC (e.g. `dnn:config/models/yolox_s_coco.yaml`) only on crops around what moved, and drops its detections on things that never move. Much faster when few fruit move; still fruit are not found. See *Motion gate* below |
 | `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Like a real detector it does not see fruit hidden behind others, and reports only the visible part of partly hidden ones. Tests the tracker independently of detector quality. |
 
 The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
@@ -252,6 +253,58 @@ and no fruit found in grayscale). Limits, by design:
   overlap; most false positives in the table are such merged or split blobs.
 - **Start-up.** Until the first three warm-up frames are in (~0.25 s), fruit already in
   view leave "ghost" detections where they started.
+
+### Motion gate (`--detector=motion:SPEC`, `run.cmd -Motion`)
+
+For a fixed camera, wrap any detector (usually a YOLOX model) so it only looks where
+something moved, and only reports what moved:
+
+```powershell
+tools\run.cmd -Webcam -Motion                                                    # default model, gated
+.\build\vs\RelWithDebInfo\fruitfinder.exe --source=synthetic:config/scenes/static_clutter.yaml --detector=motion:dnn:config/models/yolox_s_coco.yaml --track --eval
+```
+
+- **Crops.** The background detector (above) finds the moving blobs. Each gets a window
+  about three times its size (at least 96 px; with less context the model missed more
+  fruit), and the model runs on each window instead of on the whole frame. Windows run at
+  the scale a full-frame pass would use, but small ones keep up to their own resolution (up
+  to 128 network px), which helps small or distant fruit. The network size is one of a few
+  fixed squares (128, 192, 256, 384 px or the model's own): YOLOX runs at any of them and
+  its time follows the area (YOLOX-S: a 128 px window costs ≈ 6 % of a 640 px pass, 384 px
+  ≈ 35 %), but OpenCV re-plans the network whenever the input shape changes, which costs more
+  than a small inference, so each size keeps its own loaded copy of the model. When the
+  windows together would cost more than 60 % of a full pass (many fruit, or big ones), one
+  full-frame pass runs instead. When nothing moves, the model does not run at all.
+- **Filter.** A detection is kept only when at least 15 % of its box moved, so fruit
+  pictures, look-alikes and anything else that never moves drop out, even in a full-frame pass.
+- **Start-up and re-learning.** On the first frame, and after a lighting change or a camera
+  bump, frames go to the model whole and unfiltered until a background exists again.
+- **Limits.** The same as the background detector: fruit lying still from the start are
+  never seen, and a fruit that stops fades out after ~10 s (the tracker coasts over shorter
+  stops). Touching fruit share a window, which is fine: the model separates them.
+- **With `--mono_detector`** the switch goes inside the gate (one background model,
+  re-learned when Mono is toggled, since the picture changes).
+
+The viewer's details panel (**v**) and the headless progress lines show what the gate did
+(`4 moving, 3 crops (21%), 1 static dropped`: the percentage is the network work compared
+with a full-frame pass), and the end of a run prints a summary (share of frames cropped,
+full or idle, and the average network work per frame). `config/scenes/static_clutter.yaml` is
+`tracking_crossing` plus four still fruit look-alikes that are not in the ground truth,
+so every detection on them counts as a false positive.
+
+Measured with YOLOX-S in colour (150 frames, 240 for thrown; sync, `--track --eval`; the PC
+was also training, so times are rough):
+
+| Scene | plain: precision / recall / MOTA | `motion:`: precision / recall / MOTA | gate |
+|---|---|---|---|
+| static_clutter (still look-alikes) | 0.73 / 0.61 / 0.39 (196 FP) | **0.90** / 0.61 / **0.59** (57 FP) | 287 static detections dropped |
+| tracking_thrown_240 (5 thrown fruit, 1280 px) | 1.00 / 0.27 / 0.26, ≈ 830 ms/frame | 1.00 / 0.28 / 0.28, **≈ 230 ms/frame** | 95 % of frames as crops |
+| tracking_crossing (6 fruit, 960 px) | 0.90 / 0.55 / 0.55 | 0.90 / 0.55 / 0.51 | 93 % full frame |
+| tracking_crowd (20 fruit) | 0.67 / 0.07 / 0.09 | same | 100 % full frame |
+
+So the filter removes clutter wherever it is, and the crops pay off when a few fruit move
+in a large frame (the OptiTrack case). With many fair-sized fruit at once the windows would
+cost more than one full pass, so the gate runs full frames, which is no slower than plain.
 
 `--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
 

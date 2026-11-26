@@ -7,10 +7,14 @@ namespace fruitfinder {
 MonoSwitchDetector::MonoSwitchDetector(DetectorPtr colour, DetectorPtr mono)
     : colour_(std::move(colour)), mono_(std::move(mono)) {}
 
-std::vector<Detection> MonoSwitchDetector::detect(const Frame& frame) {
-    const bool is_mono = frame.format == PixelFormat::Mono8;
+IDetector& MonoSwitchDetector::pick(PixelFormat format) {
+    const bool is_mono = format == PixelFormat::Mono8;
     last_.store(is_mono ? 1 : 0, std::memory_order_relaxed);
-    return (is_mono ? mono_ : colour_)->detect(frame);
+    return is_mono ? *mono_ : *colour_;
+}
+
+std::vector<Detection> MonoSwitchDetector::detect(const Frame& frame) {
+    return pick(frame.format).detect(frame);
 }
 
 bool MonoSwitchDetector::supports(PixelFormat format) const {

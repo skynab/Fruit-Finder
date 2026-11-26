@@ -61,6 +61,8 @@ public:
     [[nodiscard]] bool ready() const { return ready_; }
     /// Foreground mask of the last frame (working resolution, 255 = foreground).
     [[nodiscard]] const cv::Mat& foreground() const { return mask_; }
+    /// False when the last frame produced no mask (first frame, or a re-learn started).
+    [[nodiscard]] bool foregroundValid() const { return mask_valid_; }
     /// Difference threshold used for the last frame (8-bit levels).
     [[nodiscard]] float threshold() const { return threshold_; }
     [[nodiscard]] const Options& options() const { return opts_; }
@@ -73,6 +75,7 @@ private:
     Options opts_;
     ClassicalRule banana_;  // shape part only
     bool ready_ = false;
+    bool mask_valid_ = false;
     std::vector<cv::Mat> samples_;  // warm-up frames (CV_32F, working resolution)
     int64_t warmup_start_ns_ = 0;
     int64_t last_t_ns_ = 0;

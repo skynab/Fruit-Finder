@@ -94,6 +94,38 @@ bool applyMonoRequest(Viewer& viewer, bool& mono, std::optional<bool> want, bool
     return true;
 }
 
+MotionGatedDetector* findMotionGate(IDetector* detector) {
+    if (auto* f = dynamic_cast<DetectionFilter*>(detector)) {
+        detector = &f->inner();
+    }
+    return dynamic_cast<MotionGatedDetector*>(detector);
+}
+
+std::string motionStatus(const MotionGatedDetector::Stats& s) {
+    std::string out = s.full_frame ? cv::format("%d moving, full frame", s.blobs)
+                      : s.crops > 0 ? cv::format("%d moving, %d crop%s (%.0f%%)", s.blobs,
+                                                 s.crops, s.crops == 1 ? "" : "s",
+                                                 100.0 * s.cost)
+                                    : std::string("nothing moving");
+    if (s.dropped > 0) {
+        out += cv::format(", %d static dropped", s.dropped);
+    }
+    return out;
+}
+
+std::string motionSummary(const MotionGatedDetector::Totals& t) {
+    if (t.frames == 0) {
+        return "Motion gate: no frames";
+    }
+    const auto pct = [&](int64_t n) { return 100.0 * static_cast<double>(n) / static_cast<double>(t.frames); };
+    return cv::format("Motion gate: %lld frames: %.0f%% crops, %.0f%% full frame, %.0f%% nothing "
+                      "moving; network work %.0f%% of a full-frame pass per frame; %lld "
+                      "detections on static things dropped",
+                      static_cast<long long>(t.frames), pct(t.cropped), pct(t.full), pct(t.idle),
+                      100.0 * t.cost / static_cast<double>(t.frames),
+                      static_cast<long long>(t.dropped));
+}
+
 std::string filterStatus(const DetectionFilter& filter, size_t shown) {
     const auto only = filter.only();
     std::string s = cv::format("%zu %s", shown, only ? toString(*only) : "fruit");
