@@ -79,7 +79,7 @@ constexpr const char* kKeys =
     "{async a        |  | threaded high-rate pipeline: detector on its own thread, template refinement every frame}"
     "{detect_hz      |  | --async: cap on detector rate (default: as fast as it can)}"
     "{preload        |  | read this many frames into memory first (clean input for benchmarks)}"
-    "{mono           |  | convert frames to 8-bit grayscale, like OptiTrack cameras}"
+    "{mono           |  | start with mono on: 8-bit grayscale like OptiTrack cameras (viewer: m key, Mono slider)}"
     "{record         |  | record every frame into this folder}"
     "{record_dir     |  | base folder for recordings started with the r key (default recordings)}"
     "{record_format  |  | raw (fast, default) or png (one image per frame, slow)}"
@@ -351,11 +351,12 @@ int main(int argc, char** argv) {
         logError("Unknown --record_format '" + cfg.record_format + "' (use raw or png)");
         return 2;
     }
+    bool mono = cfg.mono;  // the viewer's m key / Mono slider switch it
     Recorder recorder;
     const auto startRecording = [&](const std::string& dir) {
         RecordingInfo info;
         info.size = source->resolution();
-        info.format = cfg.mono ? PixelFormat::Mono8 : source->format();
+        info.format = mono ? PixelFormat::Mono8 : source->format();
         info.nominal_fps = source->nominalFps();
         info.source = source->describe();
         info.image_format = *record_format;
@@ -413,9 +414,6 @@ int main(int argc, char** argv) {
             logError("--async needs a detector (e.g. --detector=classical)");
             return 2;
         }
-        if (cfg.mono && source->format() != PixelFormat::Mono8) {
-            logWarn("--mono is not applied in --async mode; use a Mono8 source");
-        }
         const int rc = runAsync(cfg, *source, synthetic, *detector, outputs,
                                 recorder.isOpen() ? &recorder : nullptr,
                                 server.isOpen() ? &server : nullptr);
@@ -429,6 +427,9 @@ int main(int argc, char** argv) {
         viewer = std::make_unique<Viewer>("Fruit-Finder");
         if (filter) {
             addFilterSliders(*viewer, *filter);
+        }
+        if (source->format() != PixelFormat::Mono8) {
+            addMonoSlider(*viewer, mono);
         }
     }
 
@@ -483,7 +484,7 @@ int main(int argc, char** argv) {
                     break;
                 }
             }
-            if (cfg.mono && frame.format != PixelFormat::Mono8) {
+            if (mono && frame.format != PixelFormat::Mono8) {
                 convertImage(frame.image, PixelFormat::Mono8, frame.image);
                 frame.format = PixelFormat::Mono8;
             }
@@ -596,12 +597,16 @@ int main(int argc, char** argv) {
                                                    : detections.size();
                     status += " | " + filterStatus(*filter, shown);
                 }
+                if (mono && source->format() != PixelFormat::Mono8) status += " | MONO";
                 if (paused) status += " | PAUSED";
                 if (recorder.isOpen()) status += " | REC";
                 drawStatusBar(view, status + (filter ? " | c: fruit v: details" : " | v: details"));
             } else if (overlay) {
                 std::vector<std::string> lines;
-                lines.push_back(source->describe());
+                lines.push_back(source->describe() +
+                                (mono && source->format() != PixelFormat::Mono8
+                                     ? "   [mono: 8-bit grayscale]"
+                                     : ""));
                 std::string pos = cv::format("frame %llu", static_cast<unsigned long long>(frame.id));
                 if (source->frameCount() > 0) {
                     pos += cv::format("  (%lld / %lld)",
@@ -637,6 +642,7 @@ int main(int argc, char** argv) {
             viewer->show(view);
 
             bool quit = false;
+            bool mono_key = false;
             switch (viewer->poll(paused ? 30 : 1)) {
                 case ViewerCommand::Quit:
                     quit = true;
@@ -673,6 +679,9 @@ int main(int argc, char** argv) {
                 case ViewerCommand::ToggleGroundTruth:
                     show_truth = !show_truth;
                     break;
+                case ViewerCommand::ToggleMono:
+                    mono_key = true;
+                    break;
                 case ViewerCommand::Snapshot: {
                     const std::string path =
                         cv::format("snapshot_%06llu.png", static_cast<unsigned long long>(frame.id));
@@ -696,6 +705,12 @@ int main(int argc, char** argv) {
                     break;
                 case ViewerCommand::None:
                     break;
+            }
+            if (source->format() != PixelFormat::Mono8 &&
+                applyMonoRequest(*viewer, mono, monoRequest(*viewer, mono, mono_key),
+                                 recorder.isOpen(), detector.get()) &&
+                paused) {
+                seekTo(source->position() - 1);  // show the paused frame the new way
             }
             if (quit || !viewer->isOpen()) {
                 break;

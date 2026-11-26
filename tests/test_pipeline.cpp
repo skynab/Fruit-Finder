@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -520,4 +521,64 @@ TEST(Pipeline, TargetFpsIsIgnoredForFileSources) {
     pipeline.wait();
     EXPECT_EQ(pipeline.stats().processed, 50u);
     EXPECT_EQ(pipeline.stats().skipped, 0u);
+}
+
+// ---------------------------------------------------------------- mono (simulated grayscale camera)
+
+TEST(Pipeline, MonoConvertsEveryFrame) {
+    SynthScene s = movingApple(100);
+    s.frames = 30;
+    SyntheticSource source(s);
+    ASSERT_TRUE(source.open());
+    PipelineConfig pc;
+    pc.playback_speed = 0.0;
+    pc.drop_when_full = false;
+    pc.mono = true;
+    Pipeline pipeline(source, nullptr, pc);
+    int mono_frames = 0;
+    pipeline.setFrameCallback([&](const Frame& f, const Tracker&) {
+        if (f.format == PixelFormat::Mono8 && f.image.type() == CV_8UC1) {
+            ++mono_frames;
+        }
+    });
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    EXPECT_EQ(mono_frames, 30);
+}
+
+TEST(Pipeline, MonoSwitchedWhileRunningKeepsTheTrack) {
+    SynthScene s = movingApple(100);
+    s.frames = 200;
+    SyntheticSource source(s);
+    ASSERT_TRUE(source.open());
+    OracleDetector detector(source, {});
+    PipelineConfig pc;
+    pc.playback_speed = 0.0;
+    pc.drop_when_full = false;
+    Pipeline pipeline(source, &detector, pc);
+
+    std::vector<PixelFormat> formats;
+    std::set<int> ids_before, ids_after;
+    pipeline.setFrameCallback([&](const Frame& f, const Tracker& tracker) {
+        formats.push_back(f.format);
+        if (formats.size() == 100) {
+            pipeline.setMono(true);  // takes effect a few queued frames later
+        }
+        for (const Track* t : tracker.activeTracks()) {
+            (f.format == PixelFormat::Mono8 ? ids_after : ids_before).insert(t->id);
+        }
+    });
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+
+    ASSERT_EQ(formats.size(), 200u);
+    EXPECT_EQ(formats.front(), PixelFormat::BGR8);
+    EXPECT_EQ(formats.back(), PixelFormat::Mono8);
+    EXPECT_TRUE(std::is_sorted(formats.begin(), formats.end(), [](PixelFormat a, PixelFormat b) {
+        return a == PixelFormat::BGR8 && b == PixelFormat::Mono8;  // colour, then only mono
+    }));
+    EXPECT_GT(std::count(formats.begin(), formats.end(), PixelFormat::Mono8), 50);
+    // One apple, one track, the same id on both sides of the switch.
+    EXPECT_EQ(ids_before.size(), 1u);
+    EXPECT_EQ(ids_after, ids_before);
 }

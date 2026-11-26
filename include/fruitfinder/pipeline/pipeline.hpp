@@ -23,6 +23,8 @@ struct PipelineConfig {
     bool drop_when_full = true;       ///< true: never block capture (live); false: lossless
     double playback_speed = 1.0;      ///< file-like sources: 1 = real time, 0 = max speed
     double max_detect_hz = 0.0;       ///< cap on detector rate (0 = as fast as it can)
+    bool mono = false;                ///< convert frames to Mono8 (simulates a grayscale
+                                      ///< camera such as OptiTrack); setMono() switches it
     double target_fps = 0.0;          ///< live sources: process at most this many frames
                                       ///< per second, skipping the rest (0 = every frame).
                                       ///< The source is assumed to be open at this rate
@@ -115,6 +117,11 @@ public:
     void setTargetFps(double fps);
     [[nodiscard]] double targetFps() const { return target_fps_.load(); }
 
+    /// Convert frames to 8-bit grayscale from the next captured frame on (or stop). Tracks
+    /// carry on across the switch; their colour appearance is re-learned on grayscale.
+    void setMono(bool mono) { mono_ = mono; }
+    [[nodiscard]] bool mono() const { return mono_.load(); }
+
 private:
     struct Captured {
         FramePtr frame;
@@ -159,6 +166,7 @@ private:
         detector_runs_{0}, skipped_{0};
     std::atomic<double> target_fps_{0.0};
     std::atomic<bool> target_fps_changed_{false};
+    std::atomic<bool> mono_{false};
     std::atomic<double> capture_fps_now_{0.0}, process_fps_now_{0.0};
     int64_t start_wall_ns_ = 0;
     std::atomic<int64_t> end_wall_ns_{0};

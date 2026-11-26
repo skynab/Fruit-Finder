@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 
 #include "fruitfinder/detection/detection_filter.hpp"
@@ -42,5 +43,20 @@ void cycleFruit(Viewer& viewer, DetectionFilter& filter);
 
 /// Status-line part, e.g. "2 apple (max 3) | conf >= 30%".
 [[nodiscard]] std::string filterStatus(const DetectionFilter& filter, size_t shown);
+
+// ---- Mono toggle: simulate a grayscale camera (OptiTrack) on a colour source -------------
+
+/// Adds the Mono slider (0 = colour as the source sends it, 1 = 8-bit grayscale).
+void addMonoSlider(Viewer& viewer, bool mono);
+
+/// What the user asked for this frame: the m key flips @p mono, moving the slider sets it.
+/// nullopt when neither happened.
+[[nodiscard]] std::optional<bool> monoRequest(const Viewer& viewer, bool mono, bool key_pressed);
+
+/// Applies @p want to @p mono unless a recording is running (a recording keeps one pixel
+/// format), keeps the slider in step, and logs the change, warning when @p detector cannot
+/// work on grayscale. Returns true when @p mono changed.
+bool applyMonoRequest(Viewer& viewer, bool& mono, std::optional<bool> want, bool recording,
+                      const IDetector* detector);
 
 }  // namespace fruitfinder

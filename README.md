@@ -402,7 +402,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--config=FILE` | Load defaults from a YAML file (see [config/default.yaml](config/default.yaml)); command-line options override it |
 | `--speed=X` | Playback speed for file sources (`0` = as fast as possible) |
 | `--loop` | Restart file sources at the end |
-| `--mono` | Convert to 8-bit grayscale, like OptiTrack cameras |
+| `--mono` | Start with mono on: detect and track on 8-bit grayscale, like an OptiTrack camera (works with `--async` too). Viewer: **Mono** slider or **m** key |
 | `--record=DIR` | Record every frame into `DIR` (works in `--async` mode too) |
 | `--record_format=raw\|png` | `raw` (default): one `frames.bin`, fast enough for 500 fps; `png`: one image per frame, smaller but slow |
 | `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
@@ -434,6 +434,7 @@ the cutoff can go below the `score_threshold` in their config.
 | **s** | save a snapshot PNG |
 | **v** | switch view: *minimal* (default: confirmed fruit with box, centre, id and a short trail; one status line) / *full* (lost tracks too, velocity arrows, info panel) |
 | **c** | next fruit to track: all → banana → apple → … → pear → all (same as the **Fruit** slider) |
+| **m** | toggle mono: simulate a grayscale camera on a colour source (same as the **Mono** slider) |
 | **o** | toggle the status line / info panel |
 | **g** | toggle ground-truth boxes (synthetic sources) |
 | **h** | print key help |
@@ -446,7 +447,17 @@ out the current choice, e.g. `2 apple (max 3) | conf >= 30%`):
 | **Fruit** | 0 = all, 1 banana, 2 apple, 3 orange, 4 lemon, 5 grape, 6 blueberry, 7 strawberry, 8 pineapple, 9 watermelon, 10 pear |
 | **Max fruit** | 0 = unlimited, 1–20 = track at most this many (the most confident) |
 | **Min conf %** | confidence cutoff, 0–100 |
+| **Mono** | 0 = colour as the source sends it, 1 = 8-bit grayscale (simulated OptiTrack-style camera). Not shown when the source is already grayscale |
 | **Target fps** | Live sources in the `--async` viewer. 0 = every frame the camera sends; N = ask the camera for N fps and skip frames that arrive faster. Range 0–120, or up to twice the camera's rate for faster cameras. Starts at `--camera_fps` |
+
+**Mono** converts every frame to 8-bit grayscale before detection, tracking, track output,
+`--serve` and `--record`, so a webcam or colour clip behaves like a grayscale camera. It can
+be switched while running (not while recording: a recording keeps one pixel format), and
+fruit keep their track ids across the switch. Detectors behave as they would on a real
+grayscale camera: `classical` needs colour and finds nothing, and the COCO YOLOX models
+lose most of their accuracy (on `tracking_crossing`, YOLOX-S finds no oranges in grayscale,
+fewer bananas and apples), which is what the grayscale-trained fruit model is for (see
+[training/README.md](training/README.md)). The status line shows `MONO` while it is on.
 
 **Target fps** asks the camera for the new rate (OpenCV webcams, OptiTrack cameras), but
 many webcams ignore the request or only offer a few fixed rates, so it reliably lowers the

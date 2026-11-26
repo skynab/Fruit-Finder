@@ -14,6 +14,7 @@ namespace {
 constexpr const char* kFruit = "Fruit";
 constexpr const char* kMax = "Max fruit";
 constexpr const char* kConf = "Min conf %";
+constexpr const char* kMono = "Mono";
 
 int confPercent(float score) { return static_cast<int>(std::lround(score * 100.f)); }
 
@@ -57,6 +58,39 @@ std::string filterDescription(const DetectionFilter& filter) {
                       confPercent(filter.minScore())) +
            (filter.maxCount() > 0 ? cv::format("at most %d", filter.maxCount())
                                   : std::string("no limit"));
+}
+
+void addMonoSlider(Viewer& viewer, bool mono) { viewer.addSlider(kMono, 1, mono ? 1 : 0); }
+
+std::optional<bool> monoRequest(const Viewer& viewer, bool mono, bool key_pressed) {
+    if (key_pressed) {
+        return !mono;
+    }
+    if (const int v = viewer.slider(kMono); v >= 0 && (v == 1) != mono) {
+        return v == 1;
+    }
+    return std::nullopt;
+}
+
+bool applyMonoRequest(Viewer& viewer, bool& mono, std::optional<bool> want, bool recording,
+                      const IDetector* detector) {
+    if (!want || *want == mono) {
+        return false;
+    }
+    if (recording) {
+        logWarn("Stop recording before switching mono: a recording keeps one pixel format");
+        viewer.setSlider(kMono, mono ? 1 : 0);
+        return false;
+    }
+    mono = *want;
+    viewer.setSlider(kMono, mono ? 1 : 0);
+    logInfo(mono ? "Mono on: detecting and tracking on 8-bit grayscale, like an OptiTrack camera"
+                 : "Mono off: back to the source's colour frames");
+    if (mono && detector && !detector->supports(PixelFormat::Mono8)) {
+        logWarn(detector->name() + " needs colour frames and finds nothing on grayscale; try "
+                "--detector=dnn:config/models/yolox_s_coco.yaml (or your trained fruit model)");
+    }
+    return true;
 }
 
 std::string filterStatus(const DetectionFilter& filter, size_t shown) {

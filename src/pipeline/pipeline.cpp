@@ -70,6 +70,7 @@ Pipeline::Pipeline(IFrameSource& source, IDetector* detector, PipelineConfig con
       tracker_(cfg_.tracker),
       ring_(cfg_.queue_capacity) {
     target_fps_ = std::max(0.0, cfg_.target_fps);
+    mono_ = cfg_.mono;
 }
 
 void Pipeline::setTargetFps(double fps) {
@@ -210,6 +211,10 @@ void Pipeline::captureLoop() {
         }
         if (!live && cfg_.playback_speed > 0.0) {
             pacer.wait(f->t_ns);
+        }
+        if (mono_.load(std::memory_order_relaxed) && f->format != PixelFormat::Mono8) {
+            convertImage(f->image, PixelFormat::Mono8, f->image);
+            f->format = PixelFormat::Mono8;
         }
         Captured item{std::move(f), nowNs()};
         if (!ring_.tryPush(std::move(item))) {

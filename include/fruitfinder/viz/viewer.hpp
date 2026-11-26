@@ -19,6 +19,7 @@ enum class ViewerCommand {
     ToggleOverlay,     // o
     ToggleView,        // v   (minimal <-> full)
     NextFruit,         // c   (cycle the fruit choice: all, banana, apple, ...)
+    ToggleMono,        // m   (colour <-> simulated 8-bit grayscale camera)
     ToggleGroundTruth, // g
     Snapshot,          // s
     ToggleRecord,      // r

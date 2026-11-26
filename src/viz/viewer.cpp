@@ -17,6 +17,7 @@ const char* viewerHelpText() {
            "  s         save snapshot PNG\n"
            "  v         switch view: minimal (fruit only) / full (all tracks, details)\n"
            "  c         next fruit to track: all, banana, apple, ... (or the Fruit slider)\n"
+           "  m         toggle mono: track on 8-bit grayscale, like an OptiTrack camera\n"
            "  o         toggle info overlay (status line / panel)\n"
            "  g         toggle ground truth (synthetic sources)\n"
            "  h         print this help\n";
@@ -61,6 +62,8 @@ ViewerCommand Viewer::poll(int wait_ms) {
             return ViewerCommand::ToggleView;
         case 'c':
             return ViewerCommand::NextFruit;
+        case 'm':
+            return ViewerCommand::ToggleMono;
         case 'g':
             return ViewerCommand::ToggleGroundTruth;
         case 's':

@@ -53,7 +53,8 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     pc.playback_speed = cfg.speed;
     pc.drop_when_full = source.isLive();  // files: lossless, so results are reproducible
     pc.max_detect_hz = cfg.detect_hz;
-    pc.target_fps = source.isLive() ? cfg.camera_fps : 0.0;  // the camera opened at this rate
+    pc.target_fps = source.isLive() ? cfg.camera_fps : 0.0;
+    pc.mono = cfg.mono;  // the camera opened at this rate
     pc.tracker.appearance.enabled = cfg.appearance;
     if (dynamic_cast<DetectionFilter*>(&detector)) {
         useFilterCutoff(pc.tracker);
@@ -110,12 +111,16 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
         if (filter) {
             addFilterSliders(*viewer, *filter);
         }
+        if (source.format() != PixelFormat::Mono8) {
+            addMonoSlider(*viewer, cfg.mono);
+        }
         if (source.isLive()) {
             viewer->addSlider(kTargetFps, targetFpsSliderMax(source.nominalFps()),
                               static_cast<int>(std::lround(pipeline.targetFps())));
         }
     }
     int shown_target_fps = static_cast<int>(std::lround(pipeline.targetFps()));
+    bool mono = cfg.mono;
     bool overlay = true;
     bool full_view = cfg.view == "full";
     bool show_truth = true;
@@ -157,11 +162,16 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                     if (filter) {
                         status += " | " + filterStatus(*filter, shownTracks(snap.tracks, shown_filter).size());
                     }
+                    if (mono && source.format() != PixelFormat::Mono8) {
+                        status += " | MONO";
+                    }
                     drawStatusBar(view, status + (filter ? " | c: fruit v: details" : " | v: details"));
                 } else if (overlay) {
                     const PipelineStats s = pipeline.stats();
                     std::vector<std::string> lines = {
-                        source.describe(),
+                        source.describe() + (mono && source.format() != PixelFormat::Mono8
+                                                 ? "   [mono: 8-bit grayscale]"
+                                                 : ""),
                         cv::format("frame %llu   t = %.3f s", static_cast<unsigned long long>(f.id),
                                    nsToSeconds(f.t_ns)),
                         cv::format("tracking %.0f fps   detector %.1f Hz   dropped %llu",
@@ -198,6 +208,12 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
             if (cmd == ViewerCommand::ToggleOverlay) overlay = !overlay;
             if (cmd == ViewerCommand::ToggleView) full_view = !full_view;
             if (cmd == ViewerCommand::NextFruit && filter) cycleFruit(*viewer, *filter);
+            if (source.format() != PixelFormat::Mono8 &&
+                applyMonoRequest(*viewer, mono,
+                                 monoRequest(*viewer, mono, cmd == ViewerCommand::ToggleMono),
+                                 recorder && recorder->isOpen(), &detector)) {
+                pipeline.setMono(mono);
+            }
             if (cmd == ViewerCommand::ToggleGroundTruth) show_truth = !show_truth;
             if (cmd == ViewerCommand::Help) std::printf("%s", viewerHelpText());
         } else {
