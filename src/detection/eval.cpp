@@ -65,6 +65,7 @@ void DetectionEvaluator::add(const std::vector<Detection>& dets,
         if (best >= 0) {
             used[static_cast<size_t>(best)] = true;
             ++c.tp;
+            unnamed_hits_ += any_class ? 1 : 0;
             iou_sum_ += best_iou;
             ++matched_;
         } else if (!hits_ignored) {
@@ -106,6 +107,9 @@ std::string DetectionEvaluator::report() const {
     s += cv::format("  %-12s %7d %7d %7d %10.3f %8.3f\n", "all", t.tp, t.fp, t.fn,
                     t.precision(), t.recall());
     s += cv::format("  mean IoU of matches: %.3f\n", meanMatchedIou());
+    if (unnamed_hits_ > 0) {
+        s += cv::format("  found but not named (class unknown): %d of %d TP\n", unnamed_hits_, t.tp);
+    }
     return s;
 }
 

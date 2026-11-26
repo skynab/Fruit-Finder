@@ -8,6 +8,8 @@
 
 #include <opencv2/core.hpp>
 
+#include "fruitfinder/detection/fruit.hpp"
+
 namespace fruitfinder {
 
 /// One ground-truth object in one frame.
@@ -16,12 +18,14 @@ struct TruthObject {
     cv::Rect2f box;
     bool ignore = false;  ///< mostly hidden or off-image: matches to it are neither hits
                           ///< nor errors
+    FruitClass cls = FruitClass::Unknown;  ///< for the class check (Unknown: not checked)
 };
 
 /// One tracker output in one frame.
 struct TrackOutput {
     uint32_t id = 0;
     cv::Rect2f box;
+    FruitClass cls = FruitClass::Unknown;  ///< the track's (voted) class
 };
 
 struct GroundTruth;  // synthetic_source.hpp
@@ -45,6 +49,8 @@ struct TrackingSummary {
     int truth_ids = 0, track_ids = 0;
     int mostly_tracked = 0;  ///< objects matched in >= 80% of their frames
     int mostly_lost = 0;     ///< objects matched in <= 20% of their frames
+    /// Class of the matching track, over matches whose truth has a class.
+    int class_right = 0, class_wrong = 0, class_unknown = 0;
 };
 
 /// CLEAR-MOT (MOTA, ID switches) and identity (IDF1) metrics, accumulated frame by frame.

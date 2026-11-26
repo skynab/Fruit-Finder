@@ -492,6 +492,15 @@ on 512 held-out photos, still rising); a full (GPU) training run has not been do
   Gives location only (class `unknown`); still fruit are invisible to it; touching fruit
   merge. Next: give its blobs a class (shape/size rules, or a small classifier on the crop
   run on the grayscale-trained model), and split merged blobs using the tracks.
+  **Done (2026-11-26):** `--detector=blobs:SPEC` keeps every moving blob with its own box
+  and names it from the model run on the motion crops (one detection scoring >= 0.6 on
+  the blob; two or more split it; none leaves it `unknown`). On the grey scenes it tracks
+  exactly as well as `background` (crossing MOTA 0.50, crowd 0.58, highspeed 0.36) and
+  names 5-78 % of matched tracks correctly, limited by the grey model on drawn fruit. A
+  first version that let the model's boxes replace blobs lost fruit (highspeed MOTA 0.17):
+  the model often puts two low-score boxes with different names on one fruit, which
+  looked like a split. `--eval` now reports hits without a class and the class of matched
+  tracks (right / wrong / unknown).
 - **Grayscale training + mono detector (2026-11-25):** the experiments turn 50 % of training
   images grey with NIR-like tone jitter (`training/exps/fruit_aug.py`); `train_cpu.py
   --gray-val` reports colour and grey mAP side by side and keeps `best.pth`. An overnight CPU

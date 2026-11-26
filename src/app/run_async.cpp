@@ -95,7 +95,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, const FrameTruth& truth
             std::vector<TrackOutput> out;
             out.reserve(active.size());
             for (const Track* t : active) {
-                out.push_back({t->id, t->box});
+                out.push_back({t->id, t->box, t->cls});
             }
             track_eval.add(trackingTruthFromSynthetic(*gt, f.image.size()), out, f.image.size());
         }

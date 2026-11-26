@@ -251,6 +251,16 @@ TEST(DetectionEvaluator, IgnoredTruthIsNeitherHitNorMiss) {
     EXPECT_EQ(eval.total().fn, 0);
 }
 
+TEST(DetectionEvaluator, CountsHitsWithoutAClass) {
+    DetectionEvaluator eval(0.5f);
+    eval.add({det(0, 0, 10, 10, FruitClass::Unknown, 0.9f), det(50, 50, 10, 10, FruitClass::Pear, 0.9f)},
+             {{{0, 0, 10, 10}, FruitClass::Apple, false}, {{50, 50, 10, 10}, FruitClass::Pear, false}});
+    EXPECT_EQ(eval.total().tp, 2);
+    EXPECT_EQ(eval.counts(FruitClass::Apple).tp, 1);  // counted for the fruit it found
+    EXPECT_EQ(eval.unnamedHits(), 1);
+    EXPECT_NE(eval.report().find("not named (class unknown): 1 of 2 TP"), std::string::npos);
+}
+
 TEST(TruthFromSynthetic, ClipsAndIgnoresOffscreen) {
     std::vector<GroundTruth> gt(3);
     gt[0].label = "apple";

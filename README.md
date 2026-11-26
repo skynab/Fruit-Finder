@@ -201,6 +201,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `MODEL.onnx` | any YOLOX ONNX model with COCO classes at 640×640 |
 | `background` | anything that moves in front of a fixed camera and a learned picture of the empty scene. Grayscale or colour, ~1–3 ms per frame. Reports *where* fruit are, not which (class `unknown`); still fruit are not found. See *Background detector* below |
 | `motion:SPEC` | fixed camera: runs SPEC (e.g. `dnn:config/models/yolox_s_coco.yaml`) only on crops around what moved, and drops its detections on things that never move. Much faster when few fruit move; still fruit are not found. See *Motion gate* below |
+| `blobs:SPEC` | fixed camera, for grayscale or blurred frames: every moving blob from the background detector, named by SPEC where it is sure (`unknown` otherwise). Tracks as well as `background`, plus names. See *Blobs with names* below |
 | `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Like a real detector it does not see fruit hidden behind others, and reports only the visible part of partly hidden ones. Tests the tracker independently of detector quality. |
 
 The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
@@ -320,6 +321,45 @@ was also training, so times are rough):
 So the filter removes clutter wherever it is, and the crops pay off when a few fruit move
 in a large frame (the OptiTrack case). With many fair-sized fruit at once the windows would
 cost more than one full pass, so the gate runs full frames, which is no slower than plain.
+
+### Blobs with names (`--detector=blobs:SPEC`)
+
+`motion:` keeps only what the model finds. In grayscale or blurred frames the model finds
+little (the grey-trained model sees 3–34 % of the fruit in the grey test scenes), while the
+background detector finds most of them but cannot name them. `blobs:` keeps every moving
+blob, with the background detector's box, and names it from the model when the model is
+sure:
+
+```powershell
+.\build\vs\RelWithDebInfo\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=blobs:dnn:config/models/fruit_yolox_tiny.yaml --track --eval --headless --speed=0
+```
+
+- The model runs where things move, as in `motion:` (same crops). Its boxes that overlap
+  are merged first: it often puts two boxes with different names on one fruit.
+- A blob takes the name of the one detection on it that scores at least 0.6; a wrong name
+  costs the tracker more than no name (the tracker will not give a "pear" detection to an
+  "apple" track), so unsure detections only leave the blob unnamed. A blob with two or more
+  such detections (touching fruit seen as one blob) is replaced by them. A blob with none
+  is reported as `unknown`. The tracker's class vote then names a track from the frames
+  where the model was sure.
+- `--eval` shows the effect: the detection table's *found but not named* line counts hits
+  without a class, and the tracking report's *class of matched tracks* line says how often
+  a tracked fruit carried the right name, a wrong one, or none.
+
+Grayscale scenes, 300 frames, sync, grey-trained YOLOX-Tiny (`fruit_yolox_tiny`):
+
+| Scene | model alone: recall / MOTA | `background`: recall / MOTA | `blobs:` recall / MOTA | `blobs:` tracks named right / wrong |
+|---|---|---|---|---|
+| tracking_crossing (`--mono`) | 0.34 / 0.43 | 0.69 / 0.50 | 0.69 / 0.50 | 78 % / 18 % |
+| tracking_occlusion (`--mono`) | 0.15 / 0.14 | 0.79 / 0.09 | 0.79 / 0.09 | 13 % / 0 % |
+| tracking_crowd (`--mono`, 20 fruit) | 0.03 / 0.02 | 0.82 / 0.58 | 0.82 / 0.58 | 5 % / 0 % |
+| highspeed_mono (500 fps) | 0.20 / 0.23 | 0.83 / 0.36 | 0.83 / 0.36 | 18 % / 0 % |
+
+So `blobs:` tracks exactly as well as the background detector and adds names where the
+model can give them; how many depends on the model, and the grey model barely knows these
+drawn grey fruit (real footage and a better grey model will raise it). In colour, where
+the model is good, use `motion:` instead: background blobs are looser boxes (shadows
+included), and on colour `tracking_crossing` `motion:` scores MOTA 0.51 against 0.27.
 
 `--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
 

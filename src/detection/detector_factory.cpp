@@ -39,18 +39,23 @@ DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog, boo
     if (spec == "classical") {
         return std::make_unique<ClassicalDetector>(catalog);
     }
-    if (spec.rfind("motion:", 0) == 0) {
-        DetectorPtr inner = makeDetector(spec.substr(7), catalog, ok);
+    const bool blobs = spec.rfind("blobs:", 0) == 0;
+    if (spec.rfind("motion:", 0) == 0 || blobs) {
+        const std::string_view prefix = blobs ? "blobs:" : "motion:";
+        DetectorPtr inner = makeDetector(spec.substr(prefix.size()), catalog, ok);
         if (!ok) {
             return nullptr;
         }
         if (!inner) {
-            logError("--detector=motion:SPEC needs a detector after 'motion:' (e.g. "
-                     "motion:dnn:config/models/yolox_s_coco.yaml)");
+            logError("--detector=" + std::string(prefix) + "SPEC needs a detector after '" +
+                     std::string(prefix) + "' (e.g. " + std::string(prefix) +
+                     "dnn:config/models/yolox_s_coco.yaml)");
             ok = false;
             return nullptr;
         }
-        return std::make_unique<MotionGatedDetector>(std::move(inner));
+        MotionGatedDetector::Options o;
+        o.keep_blobs = blobs;
+        return std::make_unique<MotionGatedDetector>(std::move(inner), o);
     }
     if (spec == "background") {
         return std::make_unique<BackgroundDetector>(BackgroundDetector::Options{}, catalog);
@@ -74,7 +79,8 @@ DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog, boo
         return makeDnn(std::move(*cfg), ok);
     }
     logError("Unknown detector '" + std::string(spec) +
-             "' (use none, classical, background, dnn:MODEL.yaml, MODEL.onnx or motion:SPEC)");
+             "' (use none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC or "
+             "blobs:SPEC)");
     ok = false;
     return nullptr;
 }

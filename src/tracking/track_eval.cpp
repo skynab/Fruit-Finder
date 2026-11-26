@@ -25,7 +25,7 @@ std::vector<TruthObject> trackingTruthFromSynthetic(const std::vector<GroundTrut
         // visible part; fruit that is mostly hidden is ignored.
         const cv::Rect2f frame(0.f, 0.f, static_cast<float>(image.width),
                                static_cast<float>(image.height));
-        out.push_back({g.object_id, g.box & frame, boxes[k].ignore});
+        out.push_back({g.object_id, g.box & frame, boxes[k].ignore, *cls});
         ++k;
     }
     return out;
@@ -117,6 +117,15 @@ void TrackingEvaluator::add(const std::vector<TruthObject>& truth,
             const TrackOutput& o = tracks[static_cast<size_t>(h)];
             ++s_.tp;
             ++matched_frames_[t.id];
+            if (t.cls != FruitClass::Unknown) {
+                if (o.cls == FruitClass::Unknown) {
+                    ++s_.class_unknown;
+                } else if (o.cls == t.cls) {
+                    ++s_.class_right;
+                } else {
+                    ++s_.class_wrong;
+                }
+            }
             iou_sum_ += iou(t.box, o.box);
             const cv::Point2f d = centerOf(t.box) - centerOf(o.box);
             sq_err_sum_ += d.dot(d);
@@ -218,6 +227,12 @@ std::string TrackingEvaluator::report() const {
     r += cv::format("  objects %d (mostly tracked %d, mostly lost %d), track ids %d\n",
                     s.truth_ids, s.mostly_tracked, s.mostly_lost, s.track_ids);
     r += cv::format("  centre RMSE %.2f px\n", s.center_rmse_px);
+    const int checked = s.class_right + s.class_wrong + s.class_unknown;
+    if (checked > 0) {
+        r += cv::format("  class of matched tracks: right %.1f%%, wrong %.1f%%, unknown %.1f%%\n",
+                        100.0 * s.class_right / checked, 100.0 * s.class_wrong / checked,
+                        100.0 * s.class_unknown / checked);
+    }
     return r;
 }
 

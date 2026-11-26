@@ -110,6 +110,9 @@ std::string motionStatus(const MotionGatedDetector::Stats& s) {
     if (s.dropped > 0) {
         out += cv::format(", %d static dropped", s.dropped);
     }
+    if (s.unnamed > 0) {
+        out += cv::format(", %d unnamed", s.unnamed);
+    }
     return out;
 }
 
@@ -123,7 +126,10 @@ std::string motionSummary(const MotionGatedDetector::Totals& t) {
                       "detections on static things dropped",
                       static_cast<long long>(t.frames), pct(t.cropped), pct(t.full), pct(t.idle),
                       100.0 * t.cost / static_cast<double>(t.frames),
-                      static_cast<long long>(t.dropped));
+                      static_cast<long long>(t.dropped)) +
+           (t.unnamed > 0 ? cv::format("; %lld blobs reported without a class",
+                                       static_cast<long long>(t.unnamed))
+                          : std::string());
 }
 
 std::string filterStatus(const DetectionFilter& filter, size_t shown) {

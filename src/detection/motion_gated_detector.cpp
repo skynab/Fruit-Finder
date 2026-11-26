@@ -13,7 +13,12 @@ MotionGatedDetector::MotionGatedDetector(DetectorPtr inner, Options options)
     : inner_(std::move(inner)), opts_(options), bg_(opts_.background) {}
 
 std::string MotionGatedDetector::name() const {
-    return "motion + " + inner_->name();
+    return (opts_.keep_blobs ? "blobs + " : "motion + ") + inner_->name();
+}
+
+bool MotionGatedDetector::covers(const cv::Rect2f& d, const cv::Rect2f& blob) {
+    const float smaller = std::min(d.area(), blob.area());
+    return smaller > 0.f && (d & blob).area() >= 0.5f * smaller;
 }
 
 MotionGatedDetector::Stats MotionGatedDetector::lastStats() const {
@@ -38,6 +43,7 @@ void MotionGatedDetector::record(const Stats& s) {
         ++totals_.idle;
     }
     totals_.dropped += s.dropped;
+    totals_.unnamed += s.unnamed;
     totals_.cost += s.cost;
 }
 
@@ -214,8 +220,43 @@ std::vector<Detection> MotionGatedDetector::detect(const Frame& frame) {
             ++st.dropped;
         }
     }
+    out = nonMaxSuppression(std::move(out), 0.6f, /*class_agnostic=*/false);
+    if (opts_.keep_blobs) {
+        // The background decides where fruit are, the model what they are. The model often
+        // puts two boxes with different names on one fruit, so overlapping boxes are merged
+        // first (the best score stays). Then each blob keeps its own box and takes the name
+        // of the one confident detection on it; a blob with two or more confident ones
+        // (fruit that touch, seen as one blob) is replaced by them; a blob with none is
+        // still something that moved and is reported without a class. Detections not on
+        // any blob are dropped: the background saw nothing move there.
+        const std::vector<Detection> named =
+            nonMaxSuppression(std::move(out), 0.5f, /*class_agnostic=*/true);
+        out.clear();
+        for (const auto& b : blobs) {
+            std::vector<const Detection*> sure;
+            for (const auto& n : named) {
+                if (n.score >= opts_.min_name_score && covers(n.box, b.box)) {
+                    sure.push_back(&n);
+                }
+            }
+            if (sure.size() >= 2) {
+                for (const Detection* n : sure) {
+                    out.push_back(*n);
+                }
+                continue;
+            }
+            Detection d = b;
+            if (sure.size() == 1) {
+                d.cls = sure[0]->cls;
+                d.score = std::max(sure[0]->score, b.score);
+            } else {
+                ++st.unnamed;  // class unknown (or the background detector's banana guess)
+            }
+            out.push_back(d);
+        }
+    }
     record(st);
-    return nonMaxSuppression(std::move(out), 0.6f, /*class_agnostic=*/false);
+    return out;
 }
 
 }  // namespace fruitfinder

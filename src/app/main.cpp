@@ -68,7 +68,7 @@ constexpr const char* kKeys =
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
-    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC (fixed camera: SPEC only where things move), or oracle (synthetic only)}"
+    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC (fixed camera: SPEC only where things move), blobs:SPEC (every moving blob, named by SPEC when sure), or oracle (synthetic only)}"
     "{mono_detector  |  | detector for grayscale frames (Mono on, mono cameras), e.g. a grayscale-trained dnn:MODEL.yaml}"
     "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
     "{eval           |  | score detections and tracks against ground truth (synthetic sources, or --truth)}"
@@ -604,7 +604,7 @@ int main(int argc, char** argv) {
                 if (gt) {
                     std::vector<TrackOutput> eval_tracks;
                     for (const Track* t : active) {
-                        eval_tracks.push_back({t->id, t->box});
+                        eval_tracks.push_back({t->id, t->box, t->cls});
                     }
                     track_eval.add(trackingTruthFromSynthetic(*gt, frame.image.size()), eval_tracks,
                                    frame.image.size());

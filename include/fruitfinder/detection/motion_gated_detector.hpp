@@ -26,6 +26,15 @@ namespace fruitfinder {
 ///   filter:  a detection is kept only when at least min_motion_frac of its box moved, so
 ///            fruit pictures, look-alikes and other clutter on the static background drop out.
 ///
+/// With keep_blobs (--detector=blobs:SPEC) every moving blob is reported with its own box:
+/// with the class of the one confident inner detection on it (score >= min_name_score,
+/// after merging boxes that overlap), or as class `unknown` when there is none. A blob with
+/// two or more confident detections on it (touching fruit merged into one blob) is replaced
+/// by those detections. The
+/// background detector then decides *where* fruit are (it does not need colour or a sharp
+/// image) and the model *what* they are when it can; the tracker's class vote carries a
+/// class over the frames the model misses.
+///
 /// Until the background exists (first frame, and right after a re-learn when lights change
 /// or the camera moves) frames pass to the inner detector whole and unfiltered.
 /// Limitation, as for --detector=background: a fruit that lies still from the start is part
@@ -43,6 +52,11 @@ public:
                                       ///< pixels; bigger ones run at the full-pass scale
         float max_crop_cost = 0.6f;   ///< crops above this share of a full pass: full pass
         float min_motion_frac = 0.15f;///< share of a detection's box that must have moved
+        bool keep_blobs = false;      ///< also report moving blobs the inner detector did
+                                      ///< not name, as class unknown (see the class comment)
+        float min_name_score = 0.6f;  ///< keep_blobs: a detection names its blob only at
+                                      ///< this score or more (a wrong name costs the tracker
+                                      ///< more than no name)
     };
 
     /// What the last frame cost.
@@ -51,12 +65,13 @@ public:
         int crops = 0;          ///< windows run (0 and full_frame false: nothing moved)
         bool full_frame = false;///< one full-frame pass instead of crops
         int dropped = 0;        ///< detections removed by the motion filter
+        int unnamed = 0;        ///< keep_blobs: blobs reported without a class
         float cost = 0.f;       ///< network area used, as a share of one full-frame pass
     };
 
     /// Counts since the start (for an end-of-run summary).
     struct Totals {
-        int64_t frames = 0, idle = 0, cropped = 0, full = 0, dropped = 0;
+        int64_t frames = 0, idle = 0, cropped = 0, full = 0, dropped = 0, unnamed = 0;
         double cost = 0.0;      ///< summed Stats::cost (frames = full-frame passes worth)
     };
 
@@ -83,6 +98,10 @@ public:
     [[nodiscard]] static std::vector<cv::Rect> cropWindows(const std::vector<cv::Rect2f>& blobs,
                                                            cv::Size frame, float crop_scale,
                                                            int min_crop_px);
+
+    /// keep_blobs: whether detection @p d accounts for blob @p blob (they overlap by at least
+    /// half of the smaller box). Exposed for tests.
+    [[nodiscard]] static bool covers(const cv::Rect2f& d, const cv::Rect2f& blob);
 
     /// Network input for a window (see the class comment): 128, 192, 256, 384 or @p model.
     /// Exposed for tests.

@@ -53,6 +53,8 @@ public:
         return matched_ > 0 ? iou_sum_ / matched_ : 0.0;
     }
     [[nodiscard]] int frames() const { return frames_; }
+    /// True positives made by Unknown-class detections (found, but not named).
+    [[nodiscard]] int unnamedHits() const { return unnamed_hits_; }
 
     /// Multi-line table: class, TP, FP, FN, precision, recall.
     [[nodiscard]] std::string report() const;
@@ -63,6 +65,7 @@ private:
     double iou_sum_ = 0.0;
     int matched_ = 0;
     int frames_ = 0;
+    int unnamed_hits_ = 0;
 };
 
 }  // namespace fruitfinder

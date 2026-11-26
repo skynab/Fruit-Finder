@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -168,5 +169,71 @@ TEST(MotionGate, FactorySpec) {
     ASSERT_NE(dynamic_cast<MotionGatedDetector*>(det.get()), nullptr);
     EXPECT_EQ(det->name(), "motion + classical");
     det = makeDetector("motion:none", defaultFruitCatalog(), ok);
+    EXPECT_FALSE(ok);
+}
+
+TEST(MotionGate, CoversNeedsHalfOfTheSmallerBox) {
+    const cv::Rect2f blob(100, 100, 100, 50);  // two fruit side by side, merged
+    EXPECT_TRUE(MotionGatedDetector::covers({100, 100, 50, 50}, blob));   // left fruit
+    EXPECT_TRUE(MotionGatedDetector::covers({150, 100, 50, 50}, blob));   // right fruit
+    EXPECT_TRUE(MotionGatedDetector::covers({90, 90, 120, 70}, blob));    // a bigger box
+    EXPECT_FALSE(MotionGatedDetector::covers({180, 100, 50, 50}, blob));  // 40 % overlap
+    EXPECT_FALSE(MotionGatedDetector::covers({300, 100, 50, 50}, blob));
+}
+
+TEST(MotionGate, KeepBlobsReportsUnnamedMoversAsUnknown) {
+    // A moving apple (the colour detector names it) and a moving grey ball (it cannot).
+    SynthObject ball = apple({60, 240}, {-120, 0});
+    ball.label = "ball";
+    ball.color = {170, 170, 170};
+    const SynthScene s = scene({apple({60, 80}, {150, 0}), ball});
+    MotionGatedDetector::Options o;
+    o.keep_blobs = true;
+    MotionGatedDetector keep(std::make_unique<ClassicalDetector>(defaultFruitCatalog()), o);
+    MotionGatedDetector gate(std::make_unique<ClassicalDetector>(defaultFruitCatalog()));
+    SyntheticSource src(s);
+    ASSERT_TRUE(src.open());
+    Frame f;
+    int frames = 0, both = 0, gate_apple_only = 0;
+    for (int i = 0; i < 150 && src.read(f); ++i) {
+        const auto k = keep.detect(f);
+        const auto g = gate.detect(f);
+        if (!keep.background().ready()) {
+            continue;
+        }
+        ++frames;
+        const auto has = [&](const std::vector<Detection>& d, FruitClass c, bool top) {
+            return std::any_of(d.begin(), d.end(), [&](const Detection& x) {
+                return x.cls == c && (x.box.y < 160.f) == top;
+            });
+        };
+        // The ball, where it really is, comes out unnamed. (Early on there may also be a
+        // fading "ghost" blob where it stood while the background was learned.)
+        const cv::Rect2f ball_box = src.groundTruth()[1].box;
+        const bool ball_unknown = std::any_of(k.begin(), k.end(), [&](const Detection& x) {
+            return x.cls == FruitClass::Unknown && iou(x.box, ball_box) > 0.5f;
+        });
+        if (has(k, FruitClass::Apple, true) && ball_unknown) {
+            ++both;
+        }
+        if (g.size() == 1 && has(g, FruitClass::Apple, true)) {
+            ++gate_apple_only;
+        }
+    }
+    ASSERT_GT(frames, 40);
+    EXPECT_GE(both, frames * 9 / 10);
+    EXPECT_GE(gate_apple_only, frames * 9 / 10);  // without keep_blobs the ball is dropped
+    EXPECT_GT(keep.totals().unnamed, 40);
+}
+
+TEST(MotionGate, BlobsFactorySpec) {
+    bool ok = false;
+    auto det = makeDetector("blobs:classical", defaultFruitCatalog(), ok);
+    ASSERT_TRUE(ok);
+    auto* gate = dynamic_cast<MotionGatedDetector*>(det.get());
+    ASSERT_NE(gate, nullptr);
+    EXPECT_TRUE(gate->options().keep_blobs);
+    EXPECT_EQ(det->name(), "blobs + classical");
+    det = makeDetector("blobs:none", defaultFruitCatalog(), ok);
     EXPECT_FALSE(ok);
 }

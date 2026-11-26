@@ -455,6 +455,21 @@ TEST(TrackingEvaluator, IgnoredTruthIsNotAnError) {
     EXPECT_EQ(s.fn, 0);
 }
 
+TEST(TrackingEvaluator, ChecksTheClassOfMatchedTracks) {
+    TrackingEvaluator e;
+    const TruthObject apple{1, {0, 0, 10, 10}, false, FruitClass::Apple};
+    const TruthObject unlabelled{2, {50, 0, 10, 10}, false, FruitClass::Unknown};
+    e.add({apple, unlabelled}, {{7, {0, 0, 10, 10}, FruitClass::Apple}, {8, {50, 0, 10, 10}, FruitClass::Pear}});
+    e.add({apple}, {{7, {0, 0, 10, 10}, FruitClass::Orange}});
+    e.add({apple}, {{7, {0, 0, 10, 10}, FruitClass::Unknown}});
+    e.add({apple}, {{7, {0, 0, 10, 10}, FruitClass::Apple}});
+    const auto s = e.summary();
+    EXPECT_EQ(s.class_right, 2);
+    EXPECT_EQ(s.class_wrong, 1);    // the pear on unlabelled truth is not checked
+    EXPECT_EQ(s.class_unknown, 1);
+    EXPECT_NE(e.report().find("right 50.0%"), std::string::npos);
+}
+
 TEST(OracleDetector, PerfectByDefaultAndSeededNoise) {
     SyntheticSource src(separatedScene(30));
     ASSERT_TRUE(src.open());
