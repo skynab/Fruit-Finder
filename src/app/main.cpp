@@ -7,6 +7,7 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "fruitfinder/core/frame.hpp"
 #include "fruitfinder/core/log.hpp"
 #include "fruitfinder/core/pacer.hpp"
+#include "fruitfinder/detection/class_filter.hpp"
 #include "fruitfinder/detection/detector_factory.hpp"
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/detection/oracle_detector.hpp"
@@ -84,6 +86,7 @@ constexpr const char* kKeys =
     "{frames n       |  | stop after this many frames}"
     "{headless       |  | run without a window}"
     "{view           |  | viewer: minimal (default; fruit boxes and a status line) or full (all tracks, info panel); v key switches}"
+    "{only           |  | detect and track one fruit class only, e.g. apple (viewer: Fruit slider or c key)}"
     "{build_info     |  | print OpenCV build information (threading, SIMD, backends) and exit}";
 
 void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
@@ -127,6 +130,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
     if (a.has("view")) c.view = a.get<std::string>("view");
+    if (a.has("only")) c.only = a.get<std::string>("only");
 }
 
 }  // namespace
@@ -231,8 +235,25 @@ int main(int argc, char** argv) {
     if (!detector_ok) {
         return 2;
     }
+    // Class filter in front of everything that consumes detections (tracker, outputs, eval);
+    // the viewer changes it while running.
+    ClassFilterDetector* class_filter = nullptr;
     if (detector) {
-        logInfo("Detector: " + detector->name());
+        std::optional<FruitClass> only;
+        if (!cfg.only.empty() && cfg.only != "all") {
+            only = parseFruitClass(cfg.only);
+            if (!only || *only == FruitClass::Unknown) {
+                logError("Unknown --only '" + cfg.only + "' (a fruit class such as apple, or all)");
+                return 2;
+            }
+        }
+        auto filtered = std::make_unique<ClassFilterDetector>(std::move(detector), only);
+        class_filter = filtered.get();
+        detector = std::move(filtered);
+        logInfo("Detector: " + detector->name() +
+                (only ? std::string(" (only ") + toString(*only) + ")" : std::string()));
+    } else if (!cfg.only.empty()) {
+        logWarn("--only needs a detector; ignoring it");
     }
     if (cfg.eval && (!detector || !synthetic)) {
         logWarn("--eval needs a synthetic source and a detector; ignoring it");
@@ -382,6 +403,9 @@ int main(int argc, char** argv) {
     std::unique_ptr<Viewer> viewer;
     if (!cfg.headless) {
         viewer = std::make_unique<Viewer>("Fruit-Finder");
+        if (class_filter) {
+            viewer->addFruitSelector(fruitChoiceToIndex(class_filter->only()));
+        }
     }
 
     const bool live = source->isLive();
@@ -523,11 +547,21 @@ int main(int argc, char** argv) {
             if (synthetic && show_truth) {
                 drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(frame.t_ns)));
             }
+            // Fruit choice from the slider (takes effect on the next detection).
+            std::optional<FruitClass> only;
+            if (class_filter) {
+                only = class_filter->only();
+                const int sel = viewer->fruitSelection();
+                if (sel >= 0 && fruitChoiceFromIndex(sel) != only) {
+                    only = fruitChoiceFromIndex(sel);
+                    class_filter->setOnly(only);
+                }
+            }
             if (cfg.track) {
                 if (full_view) {
-                    drawTracks(view, tracker.tracks(), trails);
+                    drawTracks(view, tracker.tracks(), trails, only);
                 } else {
-                    drawTracksMinimal(view, tracker.tracks(), trails);
+                    drawTracksMinimal(view, tracker.tracks(), trails, only);
                 }
             } else if (detector) {
                 drawDetections(view, detections);
@@ -537,11 +571,17 @@ int main(int argc, char** argv) {
                 if (detector) {
                     status += cv::format(" | %s %.0f ms", detector->name().c_str(), detect_ms);
                 }
-                status += cv::format(" | %zu fruit", cfg.track ? tracker.activeTracks().size()
-                                                                : detections.size());
+                size_t shown = detections.size();
+                if (cfg.track) {
+                    const auto active = tracker.activeTracks();
+                    shown = static_cast<size_t>(std::count_if(active.begin(), active.end(), [&](const Track* t) {
+                        return !only || t->cls == *only;
+                    }));
+                }
+                status += cv::format(" | %zu %s", shown, only ? toString(*only) : "fruit");
                 if (paused) status += " | PAUSED";
                 if (recorder.isOpen()) status += " | REC";
-                drawStatusBar(view, status + " | v: details");
+                drawStatusBar(view, status + (class_filter ? " | c: fruit v: details" : " | v: details"));
             } else if (overlay) {
                 std::vector<std::string> lines;
                 lines.push_back(source->describe());
@@ -555,8 +595,9 @@ int main(int argc, char** argv) {
                 lines.push_back(cv::format("source %.1f fps   shown %.1f fps", source_fps.fps(),
                                            shown_fps.fps()));
                 if (detector) {
-                    lines.push_back(cv::format("%s: %.1f ms, %zu fruit", detector->name().c_str(),
-                                               detect_ms, detections.size()));
+                    lines.push_back(cv::format("%s: %.1f ms, %zu %s", detector->name().c_str(),
+                                               detect_ms, detections.size(),
+                                               only ? toString(*only) : "fruit"));
                 }
                 if (cfg.track) {
                     lines.push_back(cv::format("tracker: %.2f ms, %zu active, %zu total",
@@ -604,6 +645,15 @@ int main(int argc, char** argv) {
                     break;
                 case ViewerCommand::ToggleView:
                     full_view = !full_view;
+                    break;
+                case ViewerCommand::NextFruit:
+                    if (class_filter) {
+                        const int next = (fruitChoiceToIndex(class_filter->only()) + 1) % (kFruitClassCount + 1);
+                        class_filter->setOnly(fruitChoiceFromIndex(next));
+                        viewer->setFruitSelection(next);
+                        logInfo(std::string("Tracking ") +
+                                (next == 0 ? "all fruit" : toString(*fruitChoiceFromIndex(next))));
+                    }
                     break;
                 case ViewerCommand::ToggleGroundTruth:
                     show_truth = !show_truth;

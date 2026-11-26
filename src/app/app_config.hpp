@@ -62,6 +62,7 @@ struct AppConfig {
     int64_t frames = 0;            ///< stop after N frames (0 = no limit)
     bool headless = false;
     std::string view = "minimal";  ///< viewer: minimal (fruit boxes + status line) or full (debug)
+    std::string only;              ///< keep detections of this fruit class only ("" = all)
 };
 
 /// Read values present in @p path into @p cfg. Returns false (and logs) on error.

@@ -17,6 +17,7 @@ enum class ViewerCommand {
     SeekBack,          // [   (-1 s)
     ToggleOverlay,     // o
     ToggleView,        // v   (minimal <-> full)
+    NextFruit,         // c   (cycle the fruit choice: all, banana, apple, ...)
     ToggleGroundTruth, // g
     Snapshot,          // s
     ToggleRecord,      // r
@@ -44,8 +45,17 @@ public:
     /// False once the user closed the window.
     [[nodiscard]] bool isOpen() const;
 
+    /// Adds a "Fruit" slider to the window: 0 = all, 1..kFruitClassCount = one class each
+    /// (see fruitChoiceFromIndex). OpenCV windows have no dropdown; the status line shows
+    /// the chosen name.
+    void addFruitSelector(int initial);
+    /// Slider position, or -1 when there is no selector.
+    [[nodiscard]] int fruitSelection() const;
+    void setFruitSelection(int index);
+
 private:
     std::string title_;
+    bool has_fruit_selector_ = false;
 };
 
 }  // namespace fruitfinder

@@ -78,3 +78,16 @@ TEST(MinimalView, StatusBarStaysOnTheTopStrip) {
     EXPECT_NE(cv::mean(img.rowRange(0, 20))[0], 128.0);  // darkened strip with text
     EXPECT_EQ(cv::mean(img.rowRange(40, 120))[0], 128.0);  // rest untouched
 }
+
+// With a fruit chosen, other classes' tracks are not drawn (they linger until timeout).
+TEST(MinimalView, OnlyTheChosenClassIsDrawn) {
+    Track apple = makeTrack(1, TrackState::Confirmed, 20, 60);
+    Track pear = makeTrack(2, TrackState::Confirmed, 200, 60);
+    pear.cls = FruitClass::Pear;
+    const std::vector<Track> tracks = {apple, pear};
+    TrailMap trails;
+    cv::Mat img(240, 320, CV_8UC3, cv::Scalar::all(0));
+    drawTracksMinimal(img, tracks, trails, FruitClass::Pear);
+    EXPECT_EQ(cv::countNonZero(img(cv::Rect(10, 70, 60, 40)).reshape(1)), 0);   // apple box area
+    EXPECT_GT(cv::countNonZero(img(cv::Rect(190, 70, 60, 40)).reshape(1)), 0);  // pear box area
+}

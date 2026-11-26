@@ -91,3 +91,6 @@ headless: 0
 # view: minimal (confirmed fruit: box, centre, id; one status line) or full (all tracks,
 # lost ones too, velocity arrows, info panel). The v key switches while running.
 view: "minimal"
+# only: detect and track one fruit class only (e.g. "apple"); "" = all. The viewer's Fruit
+# slider and the c key change it while running.
+only: ""

@@ -4,6 +4,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "fruitfinder/detection/class_filter.hpp"
 #include "fruitfinder/detection/classical_detector.hpp"
 #include "fruitfinder/detection/detection.hpp"
 #include "fruitfinder/detection/detector_factory.hpp"
@@ -302,4 +303,54 @@ TEST(DetectorFactory, ParsesSpecs) {
     EXPECT_FALSE(ok);
     EXPECT_EQ(makeDetector("dnn:does/not/exist.onnx", cat, ok), nullptr);
     EXPECT_FALSE(ok);
+}
+
+namespace {
+
+/// Returns a fixed list of detections, one per class given.
+class FixedDetector final : public IDetector {
+public:
+    explicit FixedDetector(std::vector<FruitClass> classes) : classes_(std::move(classes)) {}
+    std::vector<Detection> detect(const Frame&) override {
+        std::vector<Detection> out;
+        for (FruitClass c : classes_) {
+            out.push_back({cv::Rect2f(0, 0, 10, 10), c, 0.9f});
+        }
+        return out;
+    }
+    bool supports(PixelFormat) const override { return true; }
+    std::string name() const override { return "fixed"; }
+
+private:
+    std::vector<FruitClass> classes_;
+};
+
+}  // namespace
+
+TEST(ClassFilter, PassesAllOrOneClassAndCanChange) {
+    ClassFilterDetector f(std::make_unique<FixedDetector>(std::vector<FruitClass>{
+        FruitClass::Apple, FruitClass::Banana, FruitClass::Apple, FruitClass::Pear}));
+    const Frame frame;
+    EXPECT_EQ(f.detect(frame).size(), 4u);
+    EXPECT_EQ(f.name(), "fixed");
+
+    f.setOnly(FruitClass::Apple);
+    auto dets = f.detect(frame);
+    ASSERT_EQ(dets.size(), 2u);
+    for (const auto& d : dets) EXPECT_EQ(d.cls, FruitClass::Apple);
+
+    f.setOnly(FruitClass::Grape);
+    EXPECT_TRUE(f.detect(frame).empty());
+    f.setOnly(std::nullopt);
+    EXPECT_EQ(f.detect(frame).size(), 4u);
+}
+
+TEST(ClassFilter, SliderIndexMapping) {
+    EXPECT_FALSE(fruitChoiceFromIndex(0).has_value());
+    EXPECT_EQ(fruitChoiceFromIndex(1), FruitClass::Banana);
+    EXPECT_EQ(fruitChoiceFromIndex(kFruitClassCount), FruitClass::Pear);
+    EXPECT_FALSE(fruitChoiceFromIndex(kFruitClassCount + 1).has_value());
+    for (int i = 0; i <= kFruitClassCount; ++i) {
+        EXPECT_EQ(fruitChoiceToIndex(fruitChoiceFromIndex(i)), i);
+    }
 }

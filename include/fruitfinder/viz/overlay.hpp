@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -35,13 +36,15 @@ using TrailMap = std::unordered_map<uint32_t, std::deque<cv::Point2f>>;
 void updateTrails(TrailMap& trails, const std::vector<Track>& tracks, size_t max_len = 60);
 
 /// Full (debug) view: confirmed tracks (box + "#id class"), lost tracks (thin, grey),
-/// velocity arrows and centre trails.
-void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails);
+/// velocity arrows and centre trails. With @p only set, tracks of other classes are skipped
+/// (they would otherwise linger until they time out after the class choice changed).
+void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
+                std::optional<FruitClass> only = std::nullopt);
 
 /// Minimal view: confirmed tracks only — box, centre dot, "#id class" and the last
-/// @p trail_len centres.
+/// @p trail_len centres. @p only as for drawTracks.
 void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
-                       size_t trail_len = 20);
+                       std::optional<FruitClass> only = std::nullopt, size_t trail_len = 20);
 
 /// One line of text on a dark strip along the top edge.
 void drawStatusBar(cv::Mat& bgr, const std::string& text);

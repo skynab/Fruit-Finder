@@ -104,6 +104,7 @@ endif()
 # Detection (fruit classes, classical + DNN detectors, evaluation)
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_detection
+    src/detection/class_filter.cpp
     src/detection/classical_detector.cpp
     src/detection/detection.cpp
     src/detection/detector_factory.cpp

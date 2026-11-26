@@ -378,6 +378,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--frames=N` | Stop after N frames |
 | `--headless` | No window; prints progress once a second |
 | `--view=minimal\|full` | Viewer style at start (default `minimal`); the **v** key switches |
+| `--only=CLASS` | Detect and track one fruit class only, e.g. `--only=apple` (default: all). Applies before the tracker, so track output and `--eval` see only that class too. In the viewer the **Fruit** slider or the **c** key changes it while running |
 
 ### Viewer keys
 
@@ -391,6 +392,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | **r** | start / stop recording |
 | **s** | save a snapshot PNG |
 | **v** | switch view: *minimal* (default: confirmed fruit with box, centre, id and a short trail; one status line) / *full* (lost tracks too, velocity arrows, info panel) |
+| **c** | next fruit to track: all → banana → apple → … → pear → all (same as the **Fruit** slider at the top of the window: 0 = all, 1 banana, 2 apple, 3 orange, 4 lemon, 5 grape, 6 blueberry, 7 strawberry, 8 pineapple, 9 watermelon, 10 pear; the status line shows the name) |
 | **o** | toggle the status line / info panel |
 | **g** | toggle ground-truth boxes (synthetic sources) |
 | **h** | print key help |

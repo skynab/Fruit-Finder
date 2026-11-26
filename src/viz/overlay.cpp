@@ -95,11 +95,11 @@ void updateTrails(TrailMap& trails, const std::vector<Track>& tracks, size_t max
 }
 
 void drawTracksMinimal(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
-                       size_t trail_len) {
+                       std::optional<FruitClass> only, size_t trail_len) {
     constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
     constexpr double kScale = 0.55;
     for (const Track& t : tracks) {
-        if (t.state != TrackState::Confirmed) {
+        if (t.state != TrackState::Confirmed || (only && t.cls != *only)) {
             continue;
         }
         const cv::Scalar c = idColor(static_cast<int>(t.id));
@@ -153,9 +153,10 @@ void drawStatusBar(cv::Mat& bgr, const std::string& text) {
                 cv::LINE_AA);
 }
 
-void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails) {
+void drawTracks(cv::Mat& bgr, const std::vector<Track>& tracks, const TrailMap& trails,
+                std::optional<FruitClass> only) {
     for (const Track& t : tracks) {
-        if (t.state == TrackState::Tentative) {
+        if (t.state == TrackState::Tentative || (only && t.cls != *only)) {
             continue;
         }
         const bool lost = t.state == TrackState::Lost;

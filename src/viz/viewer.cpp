@@ -2,6 +2,8 @@
 
 #include <opencv2/highgui.hpp>
 
+#include "fruitfinder/detection/fruit.hpp"
+
 namespace fruitfinder {
 
 const char* viewerHelpText() {
@@ -14,6 +16,7 @@ const char* viewerHelpText() {
            "  r         start / stop recording\n"
            "  s         save snapshot PNG\n"
            "  v         switch view: minimal (fruit only) / full (all tracks, details)\n"
+           "  c         next fruit to track: all, banana, apple, ... (or the Fruit slider)\n"
            "  o         toggle info overlay (status line / panel)\n"
            "  g         toggle ground truth (synthetic sources)\n"
            "  h         print this help\n";
@@ -56,6 +59,8 @@ ViewerCommand Viewer::poll(int wait_ms) {
             return ViewerCommand::ToggleOverlay;
         case 'v':
             return ViewerCommand::ToggleView;
+        case 'c':
+            return ViewerCommand::NextFruit;
         case 'g':
             return ViewerCommand::ToggleGroundTruth;
         case 's':
@@ -68,6 +73,29 @@ ViewerCommand Viewer::poll(int wait_ms) {
             return ViewerCommand::Help;
         default:
             return ViewerCommand::None;
+    }
+}
+
+void Viewer::addFruitSelector(int initial) {
+    cv::createTrackbar("Fruit", title_, nullptr, kFruitClassCount);
+    cv::setTrackbarPos("Fruit", title_, initial);
+    has_fruit_selector_ = true;
+}
+
+int Viewer::fruitSelection() const {
+    if (!has_fruit_selector_) {
+        return -1;
+    }
+    try {
+        return cv::getTrackbarPos("Fruit", title_);
+    } catch (const cv::Exception&) {
+        return -1;  // window closed
+    }
+}
+
+void Viewer::setFruitSelection(int index) {
+    if (has_fruit_selector_) {
+        cv::setTrackbarPos("Fruit", title_, index);
     }
 }
 
