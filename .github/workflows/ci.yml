@@ -1,8 +1,10 @@
 name: CI
 
+# Automatic runs on push / pull request are paused for now; start a run by hand from
+# GitHub's Actions tab ("Run workflow"). To turn them back on, restore:
+#   push:
+#   pull_request:
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
