@@ -61,9 +61,13 @@ $Pretrained = @('yolox_s.onnx', 'yolox_nano.onnx')
 function Find-Gh {
     $cmd = Get-Command gh -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    # winget installs here, but a window opened before the install has the old PATH.
-    $default = Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe'
-    if (Test-Path $default) { return $default }
+    # winget installs in one of these (machine or --scope user), but a window opened
+    # before the install still has the old PATH.
+    $candidates = @(
+        (Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\bin\gh.exe')
+    )
+    foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
     throw "GitHub CLI not found. Install it with 'winget install GitHub.cli', then run 'gh auth login'."
 }
 
