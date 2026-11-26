@@ -25,8 +25,9 @@
     "replay:DIR", "net:HOST:PORT" or "optitrack". Default: the fruit-crossing test scene.
 
 .PARAMETER Detector
-    classical (default), yolox-s, yolox-nano, oracle, none, or anything
-    fruitfinder accepts (dnn:CONFIG.yaml, MODEL.onnx).
+    yolox-s (default; COCO model: banana, apple, orange; downloaded on first use),
+    yolox-nano, classical (colour rules, all 10 classes but easily fooled), oracle, none,
+    or anything fruitfinder accepts (dnn:CONFIG.yaml, MODEL.onnx).
 
 .PARAMETER Webcam
     Shortcut for -Source webcam:0.
@@ -54,11 +55,11 @@
 
 .EXAMPLE
     .\tools\run.ps1
-    Synthetic fruit crossing paths, classical detector, tracker, viewer.
+    Synthetic fruit crossing paths, YOLOX-S detector, tracker, viewer.
 
 .EXAMPLE
-    .\tools\run.ps1 -Webcam -Detector yolox-s
-    Live webcam with the YOLOX-S model.
+    .\tools\run.ps1 -Webcam
+    Live webcam with the YOLOX-S model. Add -Detector classical for the colour-rule detector.
 
 .EXAMPLE
     .\tools\run.ps1 -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
@@ -78,7 +79,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Source = "synthetic:config/scenes/tracking_crossing.yaml",
-    [string]$Detector = "classical",
+    [string]$Detector = "yolox-s",
     [switch]$Webcam,
     [switch]$Eval,
     [switch]$Headless,

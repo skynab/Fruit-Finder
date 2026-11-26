@@ -39,20 +39,21 @@ tools\run.cmd
 It runs your CMake with its Visual Studio generator (preset `vs`), which finds the MSVC
 compiler by itself, so no Developer PowerShell, `vcvars` or Ninja is needed. It uses
 Visual Studio's bundled vcpkg (or `VCPKG_ROOT` if set), builds `RelWithDebInfo`, and opens
-the viewer on a synthetic scene of fruit crossing paths with the classical detector and
-the tracker. With Visual Studio 2026, CMake must be 4.2 or newer.
+the viewer on a synthetic scene of fruit crossing paths with the YOLOX-S detector (COCO
+model: banana, apple and orange; downloaded on first use) and the tracker. With Visual
+Studio 2026, CMake must be 4.2 or newer.
 The first build compiles OpenCV (about 50 minutes); after that it only rebuilds what
 changed. Common variations:
 
 ```powershell
 tools\run.cmd -Webcam                                   # live webcam 0
-tools\run.cmd -Webcam -Detector yolox-s                 # YOLOX-S (models downloaded on first use)
+tools\run.cmd -Webcam -Detector classical               # colour rules: all 10 classes, fast, easily fooled by real scenes
 tools\run.cmd -Source video:clips/apples.mp4 --tracks_csv=tracks.csv
 tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
 ```
 
-Options: `-Source`, `-Webcam`, `-Detector` (`classical`, `yolox-s`, `yolox-nano`, `oracle`,
-`none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
+Options: `-Source`, `-Webcam`, `-Detector` (`yolox-s` (default), `yolox-nano`, `classical`,
+`oracle`, `none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
 (`vs-release`, `vs-debug`, or the Ninja presets `msvc-release`/`msvc-debug`), `-Rebuild`,
 `-NoBuild`, `-Test` (run the unit tests instead); any other `--option` goes straight to
 `fruitfinder`. The executables are in `build\vs\RelWithDebInfo\` (`Debug\` for
@@ -66,9 +67,9 @@ After the first build, these confirm everything works (all were run on a fresh c
 
 ```powershell
 tools\run.cmd -Test -NoBuild                                    # unit tests (one skips until the YOLOX models are downloaded)
-tools\run.cmd -NoBuild                                          # viewer: synthetic fruit, classical detector, tracker
-tools\run.cmd -NoBuild -Eval -Headless -Frames 300              # same, no window, prints detection and tracking scores
-tools\run.cmd -NoBuild -Detector yolox-s -Eval -Headless -Frames 60   # downloads the YOLOX models on first use
+tools\run.cmd -NoBuild                                          # viewer: synthetic fruit, YOLOX-S (downloaded on first use), tracker
+tools\run.cmd -NoBuild -Detector classical -Eval -Headless -Frames 300   # no window, prints detection and tracking scores
+tools\run.cmd -NoBuild -Eval -Headless -Frames 60               # same with YOLOX-S (no lemons: not a COCO class)
 tools\run.cmd -NoBuild -Headless -Frames 90 --record=recordings/check1
 tools\run.cmd -NoBuild -Source replay:recordings/check1 -Headless --tracks_csv=tracks.csv
 tools\run.cmd -NoBuild -Webcam                                  # your webcam, live
