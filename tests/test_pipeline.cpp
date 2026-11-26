@@ -385,6 +385,12 @@ public:
     [[nodiscard]] PixelFormat format() const override { return PixelFormat::Mono8; }
     [[nodiscard]] bool isLive() const override { return true; }
     [[nodiscard]] std::string describe() const override { return "restarting"; }
+    bool requestFrameRate(double fps) override {
+        requests.push_back(fps);
+        return true;
+    }
+
+    std::vector<double> requests;  ///< every requestFrameRate() call, in order
 
 private:
     int total_;
@@ -424,4 +430,94 @@ TEST(Pipeline, StopIsPromptAndSafe) {
     EXPECT_GT(pipeline.stats().processed, 10u);
     Pipeline::Snapshot snap;
     EXPECT_TRUE(pipeline.latest(snap));
+}
+
+// ---------------------------------------------------------------- target frame rate
+
+TEST(Pipeline, TargetFpsSkipsFramesAboveTheTarget) {
+    RestartingLiveSource source(1000, 1'000'000);  // 2 s of a 500 fps camera, no restarts
+    PipelineConfig pc;
+    pc.drop_when_full = false;  // lossless, so the counts are exact
+    pc.target_fps = 100.0;
+    Pipeline pipeline(source, nullptr, pc);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    const PipelineStats st = pipeline.stats();
+    EXPECT_EQ(st.captured, 1000u);
+    EXPECT_EQ(st.processed, 200u) << st.report();  // every 5th frame
+    EXPECT_EQ(st.skipped, 800u);
+    EXPECT_EQ(st.dropped, 0u);
+    EXPECT_TRUE(source.requests.empty());  // opened at its rate already: nothing to ask
+}
+
+TEST(Pipeline, TargetFpsKeepsAnUnevenShareOfFrames) {
+    RestartingLiveSource source(1000, 1'000'000);  // 500 fps
+    PipelineConfig pc;
+    pc.drop_when_full = false;
+    pc.target_fps = 200.0;  // not a divisor of 500: keeps 2 frames in 5, evenly spread
+    Pipeline pipeline(source, nullptr, pc);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    const PipelineStats st = pipeline.stats();
+    EXPECT_NEAR(static_cast<double>(st.processed), 400.0, 2.0) << st.report();
+    EXPECT_EQ(st.processed + st.skipped, 1000u);
+}
+
+TEST(Pipeline, SetTargetFpsAsksTheSourceForTheNewRate) {
+    RestartingLiveSource source(1000, 1'000'000);
+    PipelineConfig pc;
+    pc.drop_when_full = false;
+    Pipeline pipeline(source, nullptr, pc);
+    pipeline.setTargetFps(50.0);  // applied by the capture thread before its first read
+    EXPECT_DOUBLE_EQ(pipeline.targetFps(), 50.0);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    ASSERT_EQ(source.requests.size(), 1u);
+    EXPECT_DOUBLE_EQ(source.requests[0], 50.0);
+    // The fake source ignores the request and keeps sending 500 fps; skipping holds 50.
+    EXPECT_EQ(pipeline.stats().processed, 100u) << pipeline.stats().report();
+}
+
+TEST(Pipeline, TargetFpsZeroRestoresTheOpenedRateAndKeepsEveryFrame) {
+    RestartingLiveSource source(1000, 1'000'000);
+    PipelineConfig pc;
+    pc.drop_when_full = false;
+    pc.target_fps = 100.0;
+    Pipeline pipeline(source, nullptr, pc);
+    pipeline.setTargetFps(0.0);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    ASSERT_EQ(source.requests.size(), 1u);
+    EXPECT_DOUBLE_EQ(source.requests[0], 500.0);  // the rate the source was opened with
+    EXPECT_EQ(pipeline.stats().processed, 1000u);
+    EXPECT_EQ(pipeline.stats().skipped, 0u);
+}
+
+TEST(Pipeline, TargetFpsSurvivesTimestampRestarts) {
+    // Timeline restarts every 100 frames (0.2 s). Without a resync the frames after a restart
+    // would all look "too early" and be skipped.
+    RestartingLiveSource source(1000, 100);
+    PipelineConfig pc;
+    pc.drop_when_full = false;
+    pc.target_fps = 100.0;
+    Pipeline pipeline(source, nullptr, pc);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    EXPECT_EQ(pipeline.stats().processed, 200u) << pipeline.stats().report();
+}
+
+TEST(Pipeline, TargetFpsIsIgnoredForFileSources) {
+    SynthScene s = movingApple(100);
+    s.frames = 50;
+    SyntheticSource source(s);
+    ASSERT_TRUE(source.open());
+    PipelineConfig pc;
+    pc.playback_speed = 0.0;
+    pc.drop_when_full = false;
+    pc.target_fps = 10.0;
+    Pipeline pipeline(source, nullptr, pc);
+    ASSERT_TRUE(pipeline.start());
+    pipeline.wait();
+    EXPECT_EQ(pipeline.stats().processed, 50u);
+    EXPECT_EQ(pipeline.stats().skipped, 0u);
 }

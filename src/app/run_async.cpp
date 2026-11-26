@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <memory>
@@ -25,6 +26,26 @@
 
 namespace fruitfinder {
 
+namespace {
+
+constexpr const char* kTargetFps = "Target fps";
+
+/// Slider range: room for a webcam to go to 120 fps, and for a fast camera to double its rate.
+int targetFpsSliderMax(double source_fps) {
+    const int doubled = static_cast<int>(std::ceil(2.0 * source_fps / 60.0)) * 60;
+    return std::max(120, doubled);
+}
+
+std::string rateText(const PipelineStats& s, double target) {
+    std::string r = cv::format("%.0f fps", s.process_fps_now);
+    if (target > 0.0) {
+        r += cv::format(" (target %.0f, camera %.0f)", target, s.capture_fps_now);
+    }
+    return r;
+}
+
+}  // namespace
+
 int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthetic,
              IDetector& detector, TrackOutputs& outputs, Recorder* recorder,
              FrameServer* server) {
@@ -32,6 +53,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     pc.playback_speed = cfg.speed;
     pc.drop_when_full = source.isLive();  // files: lossless, so results are reproducible
     pc.max_detect_hz = cfg.detect_hz;
+    pc.target_fps = source.isLive() ? cfg.camera_fps : 0.0;  // the camera opened at this rate
     pc.tracker.appearance.enabled = cfg.appearance;
     if (dynamic_cast<DetectionFilter*>(&detector)) {
         useFilterCutoff(pc.tracker);
@@ -88,7 +110,12 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
         if (filter) {
             addFilterSliders(*viewer, *filter);
         }
+        if (source.isLive()) {
+            viewer->addSlider(kTargetFps, targetFpsSliderMax(source.nominalFps()),
+                              static_cast<int>(std::lround(pipeline.targetFps())));
+        }
     }
+    int shown_target_fps = static_cast<int>(std::lround(pipeline.targetFps()));
     bool overlay = true;
     bool full_view = cfg.view == "full";
     bool show_truth = true;
@@ -123,31 +150,47 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                 drawAxes(view, snap.tracks, view_axes.update(f.image, snap.tracks), shown_filter);
                 if (overlay && !full_view) {
                     const PipelineStats s = pipeline.stats();
-                    std::string status = source.describe() +
-                                         cv::format(" | %.0f fps | %s %.1f Hz", s.process_fps,
-                                                    detector.name().c_str(), s.detector_hz);
+                    std::string status = source.describe() + " | " +
+                                         rateText(s, pipeline.targetFps()) +
+                                         cv::format(" | %s %.1f Hz", detector.name().c_str(),
+                                                    s.detector_hz);
                     if (filter) {
                         status += " | " + filterStatus(*filter, shownTracks(snap.tracks, shown_filter).size());
                     }
                     drawStatusBar(view, status + (filter ? " | c: fruit v: details" : " | v: details"));
                 } else if (overlay) {
                     const PipelineStats s = pipeline.stats();
-                    drawInfoPanel(
-                        view,
-                        {source.describe(),
-                         cv::format("frame %llu   t = %.3f s", static_cast<unsigned long long>(f.id),
-                                    nsToSeconds(f.t_ns)),
-                         cv::format("tracking %.0f fps   detector %.1f Hz   dropped %llu",
-                                    s.process_fps, s.detector_hz,
-                                    static_cast<unsigned long long>(s.dropped)),
-                         cv::format("latency p50 %.2f ms  p99 %.2f ms   detector %.0f ms",
-                                    s.frame_latency.p50_ms, s.frame_latency.p99_ms,
-                                    s.detector_latency.p50_ms),
-                         cv::format("%s   (q quit, o overlay, g truth)", detector.name().c_str())});
+                    std::vector<std::string> lines = {
+                        source.describe(),
+                        cv::format("frame %llu   t = %.3f s", static_cast<unsigned long long>(f.id),
+                                   nsToSeconds(f.t_ns)),
+                        cv::format("tracking %.0f fps   detector %.1f Hz   dropped %llu",
+                                   s.process_fps_now, s.detector_hz,
+                                   static_cast<unsigned long long>(s.dropped))};
+                    if (source.isLive()) {
+                        const double target = pipeline.targetFps();
+                        lines.push_back(cv::format("camera %.0f fps   target ", s.capture_fps_now) +
+                                        (target > 0.0 ? cv::format("%.0f fps", target)
+                                                      : std::string("off (every frame)")) +
+                                        cv::format("   skipped %llu",
+                                                   static_cast<unsigned long long>(s.skipped)));
+                    }
+                    lines.push_back(cv::format("latency p50 %.2f ms  p99 %.2f ms   detector %.0f ms",
+                                               s.frame_latency.p50_ms, s.frame_latency.p99_ms,
+                                               s.detector_latency.p50_ms));
+                    lines.push_back(cv::format("%s   (q quit, o overlay, g truth)",
+                                               detector.name().c_str()));
+                    drawInfoPanel(view, lines);
                 }
                 viewer->show(view);
             }
             const ViewerCommand cmd = viewer->poll(15);
+            if (const int fps = viewer->slider(kTargetFps); fps >= 0 && fps != shown_target_fps) {
+                shown_target_fps = fps;
+                pipeline.setTargetFps(fps);
+                logInfo(fps > 0 ? cv::format("Target frame rate: %d fps", fps)
+                                : std::string("Target frame rate: off (every frame the camera sends)"));
+            }
             if (cmd == ViewerCommand::Quit || !viewer->isOpen()) {
                 pipeline.stop();
                 break;

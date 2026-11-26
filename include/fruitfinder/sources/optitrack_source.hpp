@@ -43,6 +43,7 @@ public:
     [[nodiscard]] PixelFormat format() const override { return PixelFormat::Mono8; }
     [[nodiscard]] bool isLive() const override { return true; }
     [[nodiscard]] std::string describe() const override;
+    bool requestFrameRate(double fps) override;
 
     /// Frames lost between the camera and us, from gaps in the hardware frame id.
     [[nodiscard]] int64_t droppedFrames() const { return dropped_; }
