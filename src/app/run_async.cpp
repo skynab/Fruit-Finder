@@ -46,7 +46,7 @@ std::string rateText(const PipelineStats& s, double target) {
 
 }  // namespace
 
-int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthetic,
+int runAsync(const AppConfig& cfg, IFrameSource& source, const FrameTruth& truth,
              IDetector& detector, TrackOutputs& outputs, Recorder* recorder,
              FrameServer* server) {
     PipelineConfig pc;
@@ -68,11 +68,12 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
     DetectionEvaluator det_eval;
     TrackingEvaluator track_eval;
     TrackAxes output_axes(cfg.axis_points);  // tracking thread only
-    const bool eval = cfg.eval && synthetic != nullptr;
+    const bool eval = cfg.eval && static_cast<bool>(truth);
     pipeline.setDetectionCallback([&](const Frame& f, const std::vector<Detection>& dets) {
         if (eval) {
-            det_eval.add(dets, truthFromSynthetic(synthetic->groundTruthAt(nsToSeconds(f.t_ns)),
-                                                  f.image.size()));
+            if (const auto gt = truth(f)) {
+                det_eval.add(dets, truthFromSynthetic(*gt, f.image.size()));
+            }
         }
     });
     pipeline.setFrameCallback([&](const Frame& f, const Tracker& tracker) {
@@ -86,15 +87,17 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
         if (!outputs.empty()) {
             outputs.write(makeTrackFrame(f, tracker, &output_axes.update(f.image, tracker.tracks())));
         }
+        std::optional<std::vector<GroundTruth>> gt;
         if (eval) {
+            gt = truth(f);
+        }
+        if (gt) {
             std::vector<TrackOutput> out;
             out.reserve(active.size());
             for (const Track* t : active) {
                 out.push_back({t->id, t->box});
             }
-            track_eval.add(trackingTruthFromSynthetic(
-                               synthetic->groundTruthAt(nsToSeconds(f.t_ns)), f.image.size()),
-                           out, f.image.size());
+            track_eval.add(trackingTruthFromSynthetic(*gt, f.image.size()), out, f.image.size());
         }
     });
 
@@ -141,8 +144,10 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, SyntheticSource* synthe
                 } else {
                     f.image.copyTo(view);
                 }
-                if (synthetic && show_truth) {
-                    drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(f.t_ns)));
+                if (truth && show_truth) {
+                    if (const auto gt = truth(f)) {
+                        drawGroundTruth(view, *gt);
+                    }
                 }
                 const TrackFilter shown_filter =
                     filter ? syncFilterSliders(*viewer, *filter) : TrackFilter{};

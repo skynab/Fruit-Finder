@@ -34,6 +34,15 @@ public:
     bool seek(int64_t index) override;
 
     [[nodiscard]] const RecordingInfo& info() const { return info_; }
+    /// Frame id at each position, in playback order (after open()).
+    [[nodiscard]] std::vector<uint64_t> frameIds() const {
+        std::vector<uint64_t> ids;
+        ids.reserve(entries_.size());
+        for (const auto& e : entries_) {
+            ids.push_back(e.frame_id);
+        }
+        return ids;
+    }
 
 private:
     struct Entry {

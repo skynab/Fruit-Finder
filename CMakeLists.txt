@@ -73,6 +73,7 @@ add_library(fruitfinder_core
     src/core/log.cpp
     src/core/pacer.cpp
     src/io/frame_stream.cpp
+    src/io/label_truth.cpp
     src/io/recording.cpp
     src/platform/thread_util.cpp
     src/platform/tcp_socket.cpp

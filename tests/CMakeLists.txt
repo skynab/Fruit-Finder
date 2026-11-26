@@ -10,6 +10,7 @@ add_executable(fruitfinder_tests
     test_detection.cpp
     test_dnn.cpp
     test_fps_counter.cpp
+    test_label_truth.cpp
     test_motion_gate.cpp
     test_output.cpp
     test_sources.cpp

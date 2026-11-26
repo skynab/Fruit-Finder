@@ -34,7 +34,8 @@ struct AppConfig {
     std::string detector = "none"; ///< none | classical | dnn:MODEL.yaml | MODEL.onnx
     std::string mono_detector;     ///< detector for grayscale frames (empty = --detector)
     std::string catalog;           ///< fruit catalog YAML (empty = built-in)
-    bool eval = false;             ///< synthetic: score detections/tracks against ground truth
+    bool eval = false;             ///< score detections/tracks against ground truth
+    std::string truth;             ///< labels for --eval on recorded footage (label_truth.hpp)
     double oracle_noise = 0.0;     ///< --detector=oracle: box centre jitter, px
     double oracle_miss = 0.0;      ///< --detector=oracle: probability of missing an object
     double oracle_fp = 0.0;        ///< --detector=oracle: false positives per frame

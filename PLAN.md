@@ -807,6 +807,10 @@ Next, roughly in order (what each needs in brackets):
      push.
 2. Real-fruit check of detection + tracking in front of a webcam: first real-world
    numbers for the classical and COCO detectors and the tracker settings [webcam, fruit].
+   **Tooling done (2026-11-26):** `--truth=LABELS` makes `--eval` score any source
+   (recordings, videos, image folders; sync and async) against hand labels: CVAT's
+   *MOT 1.1* export or a ground-truth CSV (README, *Scoring real footage*). Left: record
+   and label real clips (crossings, occlusion, throws), then measure.
 3. Phase 6: compile and run the OptiTrack source against the Camera SDK; record real
    high-speed sessions for replay [Windows PC with the Camera SDK and a camera].
 4. Phase 4: gather real images (Open Images + own footage, including grayscale frames

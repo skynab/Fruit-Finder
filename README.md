@@ -336,8 +336,8 @@ detector's false positives (scores 0.2–0.6), 0.5 scores better than 0.3; with 
 in dim light YOLOX-S can stay around 0.2–0.4, so pick the cutoff for the scene.
 All timing settings are in seconds, so the tracker behaves the same at 30 and 500 fps.
 The viewer shows track ids, confidence and trails (see *Track output* below for
-files and streaming). With `--eval` on a synthetic source it also prints MOTA, IDF1,
-ID switches and centre error.
+files and streaming). With `--eval` (a synthetic source, or labelled footage with
+`--truth`, below) it also prints MOTA, IDF1, ID switches and centre error.
 
 Fruit that disappear for a while (behind another fruit, a hand, or out of the detector's
 view) keep their id: a lost track is no longer reported but is kept for 3 s, and a new
@@ -362,6 +362,46 @@ one side to the other may lose their id when they turn; turn it off if that happ
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/tracking_crossing.yaml --detector=classical --track
 .\build\msvc-release\fruitfinder.exe --source=synthetic:config/scenes/highspeed_mono.yaml --detector=oracle --oracle_noise=1 --track --eval --headless --speed=0 --frames=1000
 ```
+
+### Scoring real footage (`--truth`)
+
+Synthetic scenes have exact ground truth, but they are not real fruit. To score detection
+and tracking on footage from the real camera, label a recording by hand and pass the
+labels with `--truth`; `--eval` then works on any source, in sync and `--async` mode:
+
+1. **Record** a clip of the real scene: crossings, occlusions, throws, whatever matters.
+   `tools\run.cmd -Webcam --record=recordings/clip1` (or the **r** key in the viewer).
+2. **Export the frames as images** for the labelling tool (PNG recordings already are):
+   `fruitfinder --source=replay:recordings/clip1 --record=recordings/clip1_png --record_format=png --speed=0 --headless`
+3. **Label in [CVAT](https://github.com/cvat-ai/cvat)** (MIT; self-hosted, or app.cvat.ai
+   if the footage may leave your PC): create a task from `frames/*.png`, with labels named
+   like Fruit-Finder's classes (`banana`, `apple`, …). Draw each fruit as a rectangle
+   **track**: set boxes on a few keyframes and CVAT interpolates the frames between; fix
+   the frames where it drifts. Tick *occluded* when a fruit is mostly hidden. Label
+   every fruit in every frame of the stretch you care about.
+4. **Export** the task as *MOT 1.1* and unzip it (a folder with `gt/gt.txt` and
+   `gt/labels.txt`).
+5. **Score**, replaying the recording:
+
+```powershell
+.\build\vs\RelWithDebInfo\fruitfinder.exe --source=replay:recordings/clip1 --truth=labels/clip1 --detector=dnn:config/models/fruit_colour_tiny.yaml --track --eval --headless --speed=0
+```
+
+Frames from the first to the last labelled one are scored (a frame there without boxes has
+no fruit); frames outside are skipped, so labelling part of a clip is fine. Occluded boxes
+are ignored (neither a hit nor a miss), like mostly-hidden fruit in synthetic scenes.
+Detection is scored against the whole labelled box, tracking against the same. Labels
+that are not fruit names (a hand, a person) are skipped. In the viewer, `--truth` boxes
+are drawn like synthetic ground truth (**g** toggles them), which is a quick check that
+labels and frames line up.
+
+MOT frame numbers count frames in the order they were labelled, starting at 1; for a
+recording they are matched to its frame ids through `frames.csv` (the PNG copy keeps the
+original ids, so either recording works). For a video file (`video:`) or image folder,
+frame *n* is the *n*-th frame. `--truth` also takes a CSV with a header and the columns
+`frame, label, x, y, w, h` (optional `object_id`, `visible` 0–1), where `frame` is the
+frame id: the format `--ground_truth` writes, so a synthetic scene's ground truth can be
+replayed as labels.
 
 ### Track output (files and UDP)
 
@@ -508,6 +548,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--record_format=raw\|png` | `raw` (default): one `frames.bin`, fast enough for 500 fps; `png`: one image per frame, smaller but slow |
 | `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
 | `--ground_truth=FILE` | Synthetic sources: write per-frame ground truth CSV |
+| `--truth=LABELS` | Hand labels for `--eval` on recorded footage: a CVAT *MOT 1.1* export (folder, or `gt.txt` with `labels.txt` beside it) or a ground-truth CSV (see *Scoring real footage*) |
 | `--cutouts=DIR` | Synthetic sources: draw each fruit as a real photo cutout of its class from `DIR` (made by `training/make_cutouts.py`; see [training/README.md](training/README.md)) |
 | `--frames=N` | Stop after N frames |
 | `--headless` | No window; prints progress once a second |

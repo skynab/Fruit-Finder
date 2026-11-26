@@ -33,6 +33,8 @@
 #include "fruitfinder/detection/motion_gated_detector.hpp"
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/detection/oracle_detector.hpp"
+#include "fruitfinder/io/label_truth.hpp"
+#include "fruitfinder/sources/replay_source.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
 #include "fruitfinder/io/frame_stream.hpp"
@@ -69,7 +71,8 @@ constexpr const char* kKeys =
     "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC (fixed camera: SPEC only where things move), or oracle (synthetic only)}"
     "{mono_detector  |  | detector for grayscale frames (Mono on, mono cameras), e.g. a grayscale-trained dnn:MODEL.yaml}"
     "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
-    "{eval           |  | synthetic sources: score detections and tracks against ground truth}"
+    "{eval           |  | score detections and tracks against ground truth (synthetic sources, or --truth)}"
+    "{truth          |  | labels for --eval on recorded footage: CVAT MOT 1.1 export (gt.txt + labels.txt, or its folder) or a ground-truth CSV}"
     "{oracle_noise   |  | --detector=oracle: box centre jitter in px}"
     "{oracle_miss    |  | --detector=oracle: probability of missing an object (0..1)}"
     "{oracle_fp      |  | --detector=oracle: false positives per frame}"
@@ -139,6 +142,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("serve")) c.serve = a.get<std::string>("serve");
     if (a.has("ground_truth")) c.ground_truth = a.get<std::string>("ground_truth");
     if (a.has("cutouts")) c.cutouts = a.get<std::string>("cutouts");
+    if (a.has("truth")) c.truth = a.get<std::string>("truth");
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
     if (a.has("view")) c.view = a.get<std::string>("view");
@@ -207,6 +211,7 @@ int main(int argc, char** argv) {
     }
     // Keep a typed pointer before any wrapping (the wrapper owns the source).
     auto* synthetic = dynamic_cast<SyntheticSource*>(source.get());
+    auto* replay = dynamic_cast<ReplaySource*>(source.get());
     if (cfg.preload > 0) {
         source = std::make_unique<PreloadedSource>(std::move(source), cfg.preload);
     }
@@ -221,6 +226,27 @@ int main(int argc, char** argv) {
                                         static_cast<long long>(source->frameCount()))
                                  .c_str()
                            : ""));
+
+    // Ground truth for --eval and the viewer: labels (--truth) or the synthetic scene.
+    std::optional<LabelTruth> labels;
+    if (!cfg.truth.empty()) {
+        labels = LabelTruth::load(cfg.truth, replay ? replay->frameIds() : std::vector<uint64_t>{});
+        if (!labels) {
+            return 2;
+        }
+        logInfo("Truth: " + labels->describe());
+        if (synthetic) {
+            logWarn("--truth replaces the synthetic scene's own ground truth");
+        }
+    }
+    FrameTruth truth;
+    if (labels) {
+        truth = [&labels](const Frame& f) { return labels->at(f.id); };
+    } else if (synthetic) {
+        truth = [synthetic](const Frame& f) -> std::optional<std::vector<GroundTruth>> {
+            return synthetic->groundTruthAt(nsToSeconds(f.t_ns));
+        };
+    }
 
     // ---------------------------------------------------------------- detection
     FruitCatalog catalog = defaultFruitCatalog();
@@ -306,8 +332,9 @@ int main(int argc, char** argv) {
     } else if (!cfg.only.empty()) {
         logWarn("--only needs a detector; ignoring it");
     }
-    if (cfg.eval && (!detector || !synthetic)) {
-        logWarn("--eval needs a synthetic source and a detector; ignoring it");
+    if (cfg.eval && (!detector || !truth)) {
+        logWarn("--eval needs a detector and ground truth (a synthetic source, or --truth=LABELS); "
+                "ignoring it");
         cfg.eval = false;
     }
     DetectionEvaluator evaluator;
@@ -447,7 +474,7 @@ int main(int argc, char** argv) {
             logError("--async needs a detector (e.g. --detector=classical)");
             return 2;
         }
-        const int rc = runAsync(cfg, *source, synthetic, *detector, outputs,
+        const int rc = runAsync(cfg, *source, truth, *detector, outputs,
                                 recorder.isOpen() ? &recorder : nullptr,
                                 server.isOpen() ? &server : nullptr);
         stopRecording();
@@ -550,9 +577,9 @@ int main(int argc, char** argv) {
                 const double ms = nsToSeconds(nowNs() - t0) * 1e3;
                 detect_ms = detect_ms == 0.0 ? ms : 0.9 * detect_ms + 0.1 * ms;
                 if (cfg.eval) {
-                    evaluator.add(detections,
-                                  truthFromSynthetic(synthetic->groundTruthAt(nsToSeconds(frame.t_ns)),
-                                                     frame.image.size()));
+                    if (const auto gt = truth(frame)) {
+                        evaluator.add(detections, truthFromSynthetic(*gt, frame.image.size()));
+                    }
                 }
             }
             if (cfg.track) {
@@ -570,14 +597,17 @@ int main(int argc, char** argv) {
                 if (!outputs.empty()) {
                     outputs.write(makeTrackFrame(frame, tracker, &axes.current()));
                 }
+                std::optional<std::vector<GroundTruth>> gt;
                 if (cfg.eval) {
-                    const auto truth = trackingTruthFromSynthetic(
-                        synthetic->groundTruthAt(nsToSeconds(frame.t_ns)), frame.image.size());
+                    gt = truth(frame);
+                }
+                if (gt) {
                     std::vector<TrackOutput> eval_tracks;
                     for (const Track* t : active) {
                         eval_tracks.push_back({t->id, t->box});
                     }
-                    track_eval.add(truth, eval_tracks, frame.image.size());
+                    track_eval.add(trackingTruthFromSynthetic(*gt, frame.image.size()), eval_tracks,
+                                   frame.image.size());
                 }
             }
         }
@@ -608,8 +638,10 @@ int main(int argc, char** argv) {
             } else {
                 frame.image.copyTo(view);
             }
-            if (synthetic && show_truth) {
-                drawGroundTruth(view, synthetic->groundTruthAt(nsToSeconds(frame.t_ns)));
+            if (truth && show_truth) {
+                if (const auto gt = truth(frame)) {
+                    drawGroundTruth(view, *gt);
+                }
             }
             // Slider changes take effect on the next detection; drawing follows them at once.
             const TrackFilter shown_filter = filter ? syncFilterSliders(*viewer, *filter) : TrackFilter{};
@@ -782,6 +814,9 @@ int main(int argc, char** argv) {
         }
     }
     if (cfg.eval) {
+        if (labels) {
+            logInfo(cv::format("Scored %d labelled frames", evaluator.frames()));
+        }
         logInfo(evaluator.report());
         if (cfg.track) {
             logInfo(track_eval.report());
