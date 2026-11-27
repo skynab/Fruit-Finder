@@ -85,9 +85,11 @@ function Invoke-Gh {
 }
 
 function Get-ModelReleases {
-    $json = Invoke-Gh release list --limit 200 --json 'tagName,createdAt,name'
-    $all = @($json | Out-String | ConvertFrom-Json)
-    @($all | Where-Object { $_.tagName.StartsWith($TagPrefix) } | Sort-Object createdAt -Descending)
+    # publishedAt, not createdAt: GitHub's createdAt is the date of the tagged commit.
+    $json = Invoke-Gh release list --limit 200 --json 'tagName,publishedAt,name'
+    # Windows PowerShell 5.1 emits a JSON array as one object; ForEach-Object unrolls it.
+    $all = @($json | Out-String | ConvertFrom-Json | ForEach-Object { $_ })
+    @($all | Where-Object { $_.tagName -and $_.tagName.StartsWith($TagPrefix) } | Sort-Object publishedAt -Descending)
 }
 
 function Get-Sha256([string]$Path) {
@@ -165,21 +167,17 @@ function Invoke-Pull {
     if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
-        Write-Host "Downloading release $Tag ..."
-        Invoke-Gh release download $Tag --dir $stage
-
+        Write-Host "Checking release $Tag ..."
+        # The checksums first, so only missing or changed models are downloaded.
+        Invoke-Gh release download $Tag --pattern 'SHA256SUMS' --dir $stage
         $sumsFile = Join-Path $stage 'SHA256SUMS'
         if (-not (Test-Path $sumsFile)) { throw "Release $Tag has no SHA256SUMS file" }
-        $entries = foreach ($line in (Get-Content -LiteralPath $sumsFile)) {
+        $entries = @(foreach ($line in (Get-Content -LiteralPath $sumsFile)) {
             if ($line -match '^([0-9a-f]{64})\s+\*?(.+)$') {
                 [pscustomobject]@{ Sha = $Matches[1]; Name = $Matches[2].Trim() }
             }
-        }
-        foreach ($e in $entries) {
-            $got = Join-Path $stage $e.Name
-            if (-not (Test-Path $got)) { throw "$($e.Name) is listed in SHA256SUMS but missing from release $Tag" }
-            if ((Get-Sha256 $got) -ne $e.Sha) { throw "$($e.Name): checksum mismatch, download corrupted" }
-        }
+        })
+        if ($entries.Count -eq 0) { throw "SHA256SUMS of release $Tag lists no files" }
 
         $kept = 0
         foreach ($e in $entries) {
@@ -195,7 +193,12 @@ function Invoke-Pull {
                     continue
                 }
             }
-            Move-Item -LiteralPath (Join-Path $stage $e.Name) -Destination $dest -Force
+            Write-Host "  $($e.Name): downloading ..."
+            Invoke-Gh release download $Tag --pattern $e.Name --dir $stage
+            $got = Join-Path $stage $e.Name
+            if (-not (Test-Path $got)) { throw "$($e.Name) is listed in SHA256SUMS but missing from release $Tag" }
+            if ((Get-Sha256 $got) -ne $e.Sha) { throw "$($e.Name): checksum mismatch, download corrupted" }
+            Move-Item -LiteralPath $got -Destination $dest -Force
             Write-Host "  $($e.Name): updated"
         }
         Write-Host "Models from $Tag are in $ModelsDir (checksums OK)."
@@ -209,7 +212,7 @@ function Invoke-List {
     $releases = Get-ModelReleases
     if ($releases.Count -eq 0) { Write-Host "No $TagPrefix* releases yet."; return }
     foreach ($r in $releases) {
-        $when = ([datetime]$r.createdAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm')
+        $when = ([datetime]$r.publishedAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm')
         Write-Host ("{0}  {1}" -f $r.tagName, $when)
     }
 }
