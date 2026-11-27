@@ -8,7 +8,7 @@ import sys
 from yolox.exp import Exp as BaseExp
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fruit_aug import add_gray_aug  # noqa: E402
+from fruit_aug import add_fruit_aug  # noqa: E402
 
 FRUIT_CLASSES = ("banana", "apple", "orange", "lemon", "grape", "blueberry", "strawberry",
                  "pineapple", "watermelon", "pear")
@@ -34,6 +34,9 @@ class Exp(BaseExp):
         # Share of training images made grey (NIR-like tone changes, see fruit_aug.py), so
         # one model serves colour cameras and grayscale ones (OptiTrack, the viewer's Mono).
         self.gray_prob = 0.5
+        # Share of training images turned by 90, 180 or 270 degrees (see fruit_aug.py), so
+        # fruit held upside down or sideways is found as well as upright fruit.
+        self.rot_prob = 0.5
 
         self.max_epoch = 80
         self.no_aug_epochs = 10
@@ -44,4 +47,4 @@ class Exp(BaseExp):
 
     def get_data_loader(self, batch_size, is_distributed, no_aug=False, cache_img=None):
         loader = super().get_data_loader(batch_size, is_distributed, no_aug, cache_img)
-        return add_gray_aug(self, loader)
+        return add_fruit_aug(self, loader)

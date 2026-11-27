@@ -256,6 +256,78 @@ training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_
 With `models/fruit_yolox_tiny.onnx` in place, `tools\run.cmd` sends grayscale frames to it
 (`--mono_detector`, see the main README's *Mono* section).
 
+### Upside-down and sideways fruit
+
+YOLOX's own augmentation only tilts by ±15° (`degrees`) and mirrors left-right, and photos
+rarely show fruit upside down, so a banana held upside down in front of the webcam was often
+missed. Measured on the 512 test photos turned 180° (AP50):
+
+| Model | All, upright | All, upside down | Banana, upright | Banana, upside down |
+|---|---|---|---|---|
+| Colour (`fruit_colour_tiny`) | 0.633 | 0.491 | 0.525 | 0.362 |
+| Mono (`fruit_yolox_tiny`, on grey copies) | 0.545 | 0.344 | 0.528 | 0.339 |
+
+Turned 90/180/270° in turn, the colour model reaches 0.530 overall and 0.427 on bananas.
+
+Both experiments now turn half of the training images by a random quarter turn (90, 180
+or 270°, `rot_prob = 0.5`, in [exps/fruit_aug.py](exps/fruit_aug.py)); exact quarter turns
+keep the boxes tight. `train_cpu.py --rot-prob P` overrides the share. `--rot-val FOLDER`
+(may be repeated) also scores turned copies of the val photos at every evaluation, and
+`best.pth` keeps the checkpoint with the best mean mAP over all the val sets. Make the
+turned copies with [make_rotated_val.py](make_rotated_val.py) (`--angle 90|180|270|mixed`,
+`--gray`).
+
+**Not trained yet.** To retrain both models from the current ones (any computer; on the
+dev PC each would be an overnight run like the grey fine-tune):
+
+1. On the training computer: clone the repo (the C++ build is only needed for
+   `smoke_test.py`, not for training) and run `python training/setup_env.py` (section 0;
+   `--torch=cu128` with an NVIDIA GPU).
+2. Copy over from this PC (all in the git-ignored `data/` folder, same paths):
+   `data/oi_cpu/` (the 4,130 train + 512 test photos, ~790 MB), `data/oi_cpu_gray/` (grey
+   test copies), and the two starting checkpoints `data/oi_cpu_run2/last.pth` (colour model)
+   and `data/oi_gray_run/best.pth` (mono model), ~20 MB each. Or rebuild `data/oi_cpu`
+   with `get_openimages.py` and `merge_coco.py` (section 1 and above; the photo choice may
+   differ, so scores are then not exactly comparable).
+3. Make the turned test sets:
+
+   ```sh
+   training/.venv/Scripts/python training/make_rotated_val.py data/oi_cpu data/oi_cpu_rot180
+   training/.venv/Scripts/python training/make_rotated_val.py data/oi_cpu data/oi_cpu_rot_mixed --angle mixed
+   training/.venv/Scripts/python training/make_rotated_val.py data/oi_cpu data/oi_cpu_rot180_gray --gray
+   ```
+
+4. Colour model (it was trained without grey images, so keep `--gray-prob 0`):
+
+   ```sh
+   training/.venv/Scripts/python training/train_cpu.py --exp training/exps/fruit_yolox_tiny.py \
+     --data data/oi_cpu --rot-val data/oi_cpu_rot180 --rot-val data/oi_cpu_rot_mixed \
+     --out data/oi_rot_colour_run --init data/oi_cpu_run2/last.pth --gray-prob 0 \
+     --steps 9000 --lr-per-img 0.000078125 --eval-every 1500 --keep-awake
+   training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_yolox_tiny.py \
+     --ckpt data/oi_rot_colour_run/best.pth --out models/fruit_colour_tiny.onnx
+   ```
+
+5. Mono model:
+
+   ```sh
+   training/.venv/Scripts/python training/train_cpu.py --exp training/exps/fruit_yolox_tiny.py \
+     --data data/oi_cpu --gray-val data/oi_cpu_gray --rot-val data/oi_cpu_rot180_gray \
+     --out data/oi_rot_gray_run --init data/oi_gray_run/best.pth \
+     --steps 9000 --lr-per-img 0.000078125 --eval-every 1500 --keep-awake
+   training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_yolox_tiny.py \
+     --ckpt data/oi_rot_gray_run/best.pth --out models/fruit_yolox_tiny.onnx
+   ```
+
+   (Linux / macOS: `training/.venv/bin/python`. With a GPU, YOLOX's own trainer also uses
+   the quarter turns, since they are in the experiments' data loader; score its checkpoint
+   on the turned sets with `train_cpu.py --eval-only --rot-val ...`.)
+
+6. Compare the `EVAL` lines with the table above: the upside-down scores should rise a lot,
+   and the upright ones should stay within a point or two. Then bring the models back with
+   `.\tools\models.ps1 push` on the training computer and `.\tools\models.ps1 pull` here
+   (main README, *Detectors*; `pull -Force` replaces the current local models).
+
 ## 3. Export to ONNX and use it
 
 From the repository root:

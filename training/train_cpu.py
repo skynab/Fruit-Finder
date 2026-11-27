@@ -21,6 +21,11 @@ Grayscale: the experiments turn a share of the training images grey (exp.gray_pr
 exps/fruit_aug.py; --gray-prob overrides it). --gray-val adds a second validation set, e.g.
 the same photos converted to grey, so each evaluation reports colour and grey accuracy;
 best.pth then keeps the checkpoint with the best mean of the two mAPs.
+
+Quarter turns: likewise a share of the training images is turned by 90, 180 or 270 degrees
+(exp.rot_prob; --rot-prob overrides it). --rot-val adds the val photos turned (e.g. upside
+down, from make_rotated_val.py); it may be given more than once, and best.pth then keeps the
+best mean mAP over the val split and every extra one.
 """
 import argparse
 import contextlib
@@ -106,6 +111,11 @@ def main():
                    "(default: the experiment's gray_prob)")
     p.add_argument("--gray-val", type=Path, help="second COCO folder whose val split is also "
                    "evaluated (e.g. grey copies of the val photos)")
+    p.add_argument("--rot-prob", type=float, help="share of training images turned by 90, 180 "
+                   "or 270 degrees (default: the experiment's rot_prob)")
+    p.add_argument("--rot-val", type=Path, action="append", default=[],
+                   help="COCO folder whose val split is also evaluated, e.g. the val photos "
+                   "turned upside down (make_rotated_val.py); may be given more than once")
     p.add_argument("--keep-awake", action="store_true",
                    help="Windows: keep the PC from idle-sleeping while this runs (released on exit)")
     args = p.parse_args()
@@ -132,6 +142,11 @@ def main():
     exp.data_num_workers = 0
     if args.gray_prob is not None:
         exp.gray_prob = args.gray_prob
+    if args.rot_prob is not None:
+        exp.rot_prob = args.rot_prob
+    # Extra val splits: (label, folder, log key). The first is the original grey one.
+    extra_val = ([("grey", args.gray_val, "eval_gray")] if args.gray_val else []) + [
+        (f"rot:{d.name}", d, f"eval_rot_{d.name}") for d in args.rot_val]
     model = exp.get_model()
     if args.init:
         ck = torch.load(args.init, map_location="cpu", weights_only=True)
@@ -140,9 +155,7 @@ def main():
     if args.eval_only:
         if not args.init:
             sys.exit("--eval-only needs --init CHECKPOINT")
-        sets = [("colour" if args.gray_val else "val", None)]
-        if args.gray_val:
-            sets.append(("grey", args.gray_val))
+        sets = [("colour" if extra_val else "val", None)] + [(lb, d) for lb, d, _ in extra_val]
         for label, d in sets:
             r = evaluate(model, exp, args.batch, args.eval_images, d)
             print(f"{label}: mAP {r['mAP']:.3f}  AP50 {r['AP50']:.3f}  "
@@ -165,6 +178,7 @@ def main():
 
     print(f"{len(loader.dataset)} train images, batch {args.batch}, {args.steps} steps, "
           f"lr {base_lr:.5f}, grey share {getattr(exp, 'gray_prob', 0.0):.2f}, "
+          f"quarter-turn share {getattr(exp, 'rot_prob', 0.0):.2f}, "
           f"threads {torch.get_num_threads()}", flush=True)
     t0, it, window, best = time.time(), iter(loader), [], -1.0
     for i in range(args.steps):
@@ -199,25 +213,23 @@ def main():
             torch.save({"model": ema.ema.state_dict(), "step": i + 1}, args.out / "last.pth")
             try:
                 r = evaluate(ema.ema, exp, args.batch, args.eval_images)
-                rg = (evaluate(ema.ema, exp, args.batch, args.eval_images, args.gray_val)
-                      if args.gray_val else None)
+                rx = [evaluate(ema.ema, exp, args.batch, args.eval_images, d)
+                      for _, d, _ in extra_val]
             except Exception:
                 import traceback
                 traceback.print_exc()
                 model.train()
                 continue
-            for label, res in (("", r), ("grey ", rg)):
-                if res is None:
-                    continue
+            for label, res in [("", r)] + [(lb + " ", x) for (lb, _, _), x in zip(extra_val, rx)]:
                 pc = "  ".join(f"{k} {v:.2f}" for k, v in res["per_class"].items())
                 print(f"  EVAL {label}step {i + 1}: mAP {res['mAP']:.3f}  AP50 {res['AP50']:.3f}  "
                       f"({res['dets']} dets, {res['secs']:.0f} s)\n    AP50 per class: {pc}",
                       flush=True)
             entry = {"step": i + 1, "eval": r}
-            if rg is not None:
-                entry["eval_gray"] = rg
+            for (_, _, key), x in zip(extra_val, rx):
+                entry[key] = x
             log.write(json.dumps(entry) + "\n"); log.flush()
-            score = r["mAP"] if rg is None else (r["mAP"] + rg["mAP"]) / 2
+            score = (r["mAP"] + sum(x["mAP"] for x in rx)) / (1 + len(rx))
             if score > best:
                 best = score
                 torch.save({"model": ema.ema.state_dict(), "step": i + 1}, args.out / "best.pth")
