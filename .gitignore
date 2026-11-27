@@ -8,6 +8,7 @@ vcpkg_installed/
 .vscode/
 .idea/
 *.user
+.DS_Store
 CMakeUserPresets.json
 compile_commands.json
 
