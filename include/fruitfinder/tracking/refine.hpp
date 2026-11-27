@@ -17,6 +17,9 @@ struct RefineConfig {
     double meas_noise_px = 1.0;   ///< position noise assumed for a template match
     double max_miss_s = 0.05;     ///< keep reporting a track on its prediction for this long
                                   ///< when template matching fails (spin, blur, occlusion)
+    int min_miss_frames = 3;      ///< ...but for at least this many frames: at 30 fps 0.05 s
+                                  ///< is one motion-blurred frame, and the box would vanish
+                                  ///< until the (slow) detector finds the fruit again
     float anchor_min_score = 0.75f; ///< drift correction: re-align on the template from the last
                                     ///< detection when it still matches at least this well
     bool coarse_to_fine = true;   ///< large searches: match at 1/2 or 1/4 resolution first,

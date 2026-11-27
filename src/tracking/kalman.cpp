@@ -107,6 +107,18 @@ void BoxKalman::reanchor(const cv::Rect2f& box, double pos_noise_px, double size
     P_(4, 4) = P_(5, 5) = size_noise_px * size_noise_px;
 }
 
+void BoxKalman::setVelocity(const cv::Point2f& velocity, double std_px_s) {
+    x_[2] = velocity.x;
+    x_[3] = velocity.y;
+    for (int i : {2, 3}) {
+        for (int j = 0; j < 6; ++j) {
+            P_(i, j) = 0.0;
+            P_(j, i) = 0.0;
+        }
+    }
+    P_(2, 2) = P_(3, 3) = std_px_s * std_px_s;
+}
+
 void BoxKalman::updateCenter(const cv::Point2f& center, double noise_px) {
     using Mat26 = cv::Matx<double, 2, 6>;
     using Mat62 = cv::Matx<double, 6, 2>;

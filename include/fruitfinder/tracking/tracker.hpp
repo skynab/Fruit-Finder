@@ -73,6 +73,15 @@ struct TrackerConfig {
                                       ///< periods, if longer) is lost: the template alone could
                                       ///< be following background or another fruit. It keeps
                                       ///< its id for max_coast_s in case it is detected again
+    float turn_drift_frac = 0.15f;    ///< a late detection this far (x the track's smaller
+                                      ///< side) from where the track was at its time means
+                                      ///< the fruit changed course (a quick shake or bounce)
+                                      ///< and per-frame tracking missed it: the velocity is
+                                      ///< re-estimated from that miss and the track replayed
+                                      ///< through the frames since, like a new track.
+                                      ///< Without it the box trails a reversing fruit by
+                                      ///< ~2 x speed x detector delay, and with a slow
+                                      ///< detector loses it again at once. 0 = off
     int max_catchup_steps = 24;       ///< new tracks from late detections replay at most this
                                       ///< many (evenly spaced) recent frames, bounding the cost
     RefineConfig refine;
@@ -98,6 +107,9 @@ struct Track {
                                            ///< count from here, so detector latency is not
                                            ///< mistaken for absence)
     int64_t last_seen_ns = 0;              ///< latest detection or successful template match
+    cv::Point2f last_fix;                  ///< where the fruit really was at last_fix_ns (a
+    int64_t last_fix_ns = 0;               ///< template match or a detection; never a
+                                           ///< coasted or carried-forward position)
     int64_t last_updated_ns = 0;
     float match_score = 0.f;               ///< latest template-match score
     std::array<float, kFruitClassCount + 1> class_votes{};
@@ -199,6 +211,10 @@ private:
     Track makeTrack(const Detection& d, int64_t t_ns, int confirm_needed);
     /// Predict + refine one track on one frame; records history. Returns true if matched.
     bool refineOn(Track& t, const Frame& frame);
+    /// Refine @p t through the frames in @p newer_frames after @p t_k (evenly spaced, at
+    /// most max_catchup_steps, always ending on the newest). Returns whether the template
+    /// was found in the last one.
+    bool catchUp(Track& t, int64_t t_k, const std::vector<const Frame*>& newer_frames);
     /// Track box at @p t_ns from its per-frame history (nearest entry, extrapolated).
     [[nodiscard]] std::optional<cv::Rect2f> boxAt(const Track& t, int64_t t_ns) const;
 
@@ -210,6 +226,7 @@ private:
     bool started_ = false;
     int64_t last_merge_t_ns_ = -1;
     double det_period_s_ = 0.0;
+    double frame_dt_s_ = 0.0;   ///< smoothed interval between step() frames
     int refine_attempts_ = 0;
     int refine_hits_ = 0;
 };

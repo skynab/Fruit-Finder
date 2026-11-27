@@ -44,6 +44,11 @@ public:
     /// detections: they fix accumulated drift, while velocity comes from per-frame tracking.
     void reanchor(const cv::Rect2f& box, double pos_noise_px, double size_noise_px);
 
+    /// Replace the velocity with @p velocity (px/s) and set its uncertainty to @p std_px_s,
+    /// decoupled from the other components. Used when a late detection shows the fruit
+    /// changed course and per-frame tracking missed it.
+    void setVelocity(const cv::Point2f& velocity, double std_px_s);
+
     /// Correct only the centre (e.g. from template matching), with its own noise.
     void updateCenter(const cv::Point2f& center, double noise_px);
 
