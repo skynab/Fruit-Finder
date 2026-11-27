@@ -75,7 +75,10 @@ public:
         double cost = 0.0;      ///< summed Stats::cost (frames = full-frame passes worth)
     };
 
-    MotionGatedDetector(DetectorPtr inner, Options options = {});
+    // Two constructors, not `Options options = {}`: clang rejects a default argument that
+    // uses a nested struct's default member initializers inside the enclosing class.
+    explicit MotionGatedDetector(DetectorPtr inner);
+    MotionGatedDetector(DetectorPtr inner, Options options);
 
     std::vector<Detection> detect(const Frame& frame) override;
     [[nodiscard]] bool supports(PixelFormat format) const override { return inner_->supports(format); }

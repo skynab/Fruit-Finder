@@ -9,6 +9,9 @@
 
 namespace fruitfinder {
 
+MotionGatedDetector::MotionGatedDetector(DetectorPtr inner)
+    : MotionGatedDetector(std::move(inner), Options{}) {}
+
 MotionGatedDetector::MotionGatedDetector(DetectorPtr inner, Options options)
     : inner_(std::move(inner)), opts_(options), bg_(opts_.background) {}
 
