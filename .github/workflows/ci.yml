@@ -1,10 +1,10 @@
 name: CI
 
-# Automatic runs on push / pull request are paused for now; start a run by hand from
-# GitHub's Actions tab ("Run workflow"). To turn them back on, restore:
-#   push:
-#   pull_request:
+# Runs automatically only on pushes to main. Other branches (e.g. dev): start a run by hand
+# from GitHub's Actions tab ("Run workflow", pick the branch).
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

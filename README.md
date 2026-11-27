@@ -20,7 +20,7 @@ Camera SDK is; everything else is cross-platform.
 | macOS 13+ | `macos-debug`, `macos-release` | vcpkg ([vcpkg.json](vcpkg.json)) |
 | macOS 13+ | `macos-brew-debug`, `macos-brew-release` | Homebrew (faster first build, not covered by CI) |
 
-[CI](.github/workflows/ci.yml) builds and tests all three (manual runs only for now: GitHub Actions tab, "Run workflow").
+[CI](.github/workflows/ci.yml) builds and tests all three, automatically on every push to `main`; on other branches start it by hand (GitHub Actions tab, "Run workflow").
 
 With vcpkg, no separate OpenCV install is needed: it is built on the first configure.
 That first build is slow (about 50 minutes on the development machine); later builds
