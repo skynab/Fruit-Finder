@@ -22,6 +22,7 @@
 #include "fruitfinder/pipeline/pipeline.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
 #include "fruitfinder/viz/overlay.hpp"
+#include "fruitfinder/viz/roi_panel.hpp"
 #include "fruitfinder/viz/viewer.hpp"
 
 namespace fruitfinder {
@@ -127,6 +128,8 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, const FrameTruth& truth
     bool overlay = true;
     bool full_view = cfg.view == "full";
     bool show_truth = true;
+    bool show_roi = cfg.roi;
+    RoiPanel roi;
     TrailMap trails;
     TrackAxes view_axes(cfg.axis_points);  // viewer thread only
     Pipeline::Snapshot snap;
@@ -196,11 +199,11 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, const FrameTruth& truth
                     if (const auto* gate = findMotionGate(&detector)) {
                         lines.push_back("motion gate: " + motionStatus(gate->lastStats()));
                     }
-                    lines.push_back(cv::format("%s   (q quit, o overlay, g truth)",
+                    lines.push_back(cv::format("%s   (q quit, o overlay, g truth, z zoom)",
                                                detector.name().c_str()));
                     drawInfoPanel(view, lines);
                 }
-                viewer->show(view);
+                viewer->show(show_roi ? roi.compose(view, f.image, snap.tracks, shown_filter) : view);
             }
             const ViewerCommand cmd = viewer->poll(15);
             if (const int fps = viewer->slider(kTargetFps); fps >= 0 && fps != shown_target_fps) {
@@ -223,6 +226,7 @@ int runAsync(const AppConfig& cfg, IFrameSource& source, const FrameTruth& truth
                 pipeline.setMono(mono);
             }
             if (cmd == ViewerCommand::ToggleGroundTruth) show_truth = !show_truth;
+            if (cmd == ViewerCommand::ToggleRoi) show_roi = !show_roi;
             if (cmd == ViewerCommand::Help) std::printf("%s", viewerHelpText());
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));

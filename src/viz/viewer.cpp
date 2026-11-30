@@ -24,6 +24,7 @@ const char* viewerHelpText() {
            "  m         toggle mono: track on 8-bit grayscale, like an OptiTrack camera\n"
            "  o         toggle info overlay (status line / panel)\n"
            "  g         toggle ground truth (synthetic sources)\n"
+           "  z         toggle the zoom panel: the primary (most confident) fruit, enlarged\n"
            "  h         print this help\n";
 }
 
@@ -73,6 +74,8 @@ ViewerCommand Viewer::poll(int wait_ms) {
             return ViewerCommand::ToggleMono;
         case 'g':
             return ViewerCommand::ToggleGroundTruth;
+        case 'z':
+            return ViewerCommand::ToggleRoi;
         case 's':
             return ViewerCommand::Snapshot;
         case 'r':

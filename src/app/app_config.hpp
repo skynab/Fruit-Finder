@@ -65,6 +65,7 @@ struct AppConfig {
     int64_t frames = 0;            ///< stop after N frames (0 = no limit)
     bool headless = false;
     std::string view = "minimal";  ///< viewer: minimal (fruit boxes + status line) or full (debug)
+    bool roi = false;              ///< viewer: zoom panel of the primary fruit beside the view (z key)
     std::string only;              ///< keep detections of this fruit class only ("" = all)
     int max_fruit = 0;             ///< track at most this many fruit, most confident first (0 = unlimited)
     double min_conf = 0.3;         ///< ignore detections below this confidence (0..1)

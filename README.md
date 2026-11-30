@@ -66,7 +66,7 @@ Options: `-Source`, `-Webcam`, `-Detector` (`auto` (default: `fruit-colour` if i
 straight to `fruitfinder`. Live sources (webcam, `net:`, `optitrack`) run the async
 pipeline (`--async`, see *High-rate pipeline*): YOLOX-S takes about 0.3 s per frame on a
 4-core CPU, so the tracker follows the fruit between detections at the camera's frame rate
-(webcam: ~27 fps instead of ~3). The async viewer has the sliders and the q, v, c, o, g, h
+(webcam: ~27 fps instead of ~3). The async viewer has the sliders and the q, v, c, o, g, h, z
 keys; `-Sync` gives the synchronous viewer with every key (pause, record, snapshot).
 Files and synthetic scenes always run synchronously (every frame in order, repeatable
 scores). The executables are in `build\vs\RelWithDebInfo\` (`Debug\` for
@@ -608,6 +608,7 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--frames=N` | Stop after N frames |
 | `--headless` | No window; prints progress once a second |
 | `--view=minimal\|full` | Viewer style at start (default `minimal`); the **v** key switches |
+| `--roi` | Start with the zoom panel on: the primary fruit (the most confident one shown), cropped and enlarged in a square panel to the right of the video. The panel stays on that fruit while it is shown, then moves to the next most confident; the crop is smoothed over frames and shows the zoom factor. The **z** key toggles it |
 | `--only=CLASS` | Detect and track one fruit class only, e.g. `--only=apple` (default: all). Viewer: **Fruit** slider or **c** key |
 | `--max_fruit=N` | Track at most N fruit, the most confident ones (default `0` = unlimited, for an unknown number). Viewer: **Max fruit** slider (0–20) |
 | `--min_conf=X` | Ignore detections below confidence X, 0–1 (default `0.3`). Everything at or above it may start and continue a track. Lower it when real fruit is missed (e.g. dim light), raise it when false tracks appear. Viewer: **Min conf %** slider |
@@ -635,6 +636,7 @@ the cutoff can go below the `score_threshold` in their config.
 | **m** | toggle mono: simulate a grayscale camera on a colour source (same as the **Mono** slider) |
 | **o** | toggle the status line / info panel |
 | **g** | toggle ground-truth boxes (synthetic sources) |
+| **z** | toggle the zoom panel of the primary fruit, right of the video (same as `--roi`) |
 | **h** | print key help |
 
 Sliders at the top of the window (OpenCV windows have no dropdowns; the status line spells

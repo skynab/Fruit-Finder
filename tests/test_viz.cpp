@@ -6,6 +6,7 @@
 
 #include "fruitfinder/tracking/tracker.hpp"
 #include "fruitfinder/viz/overlay.hpp"
+#include "fruitfinder/viz/roi_panel.hpp"
 
 using namespace fruitfinder;
 
@@ -117,4 +118,80 @@ TEST(MinimalView, ShownTracksAreLimitedToTheMostConfident) {
     ASSERT_EQ(apples.size(), 2u);
     EXPECT_EQ(apples[0]->id, 4u);
     EXPECT_EQ(apples[1]->id, 3u);
+}
+
+// ---------------------------------------------------------------------------
+// Zoom panel (RoiPanel)
+
+TEST(RoiPanel, WindowIsASquareAroundTheBoxWithAMinimumSize) {
+    const cv::Rect2f w = roiWindow(cv::Rect2f(100, 50, 40, 20));
+    EXPECT_FLOAT_EQ(w.width, w.height);
+    EXPECT_FLOAT_EQ(w.width, 64.f);                  // longer side 40 + 30 % margin each side
+    EXPECT_FLOAT_EQ(w.x + w.width / 2.f, 120.f);     // centred on the box
+    EXPECT_FLOAT_EQ(w.y + w.height / 2.f, 60.f);
+    EXPECT_FLOAT_EQ(roiWindow(cv::Rect2f(0, 0, 5, 5)).width, 48.f);  // distant fruit: minimum
+}
+
+TEST(RoiPanel, PanelIsASquareOnTheRight) {
+    const cv::Mat view(120, 160, CV_8UC3, cv::Scalar(0, 0, 0));
+    const cv::Mat image(120, 160, CV_8UC1, cv::Scalar(255));
+    RoiPanel panel;
+    const cv::Mat out = panel.compose(view, image, {makeTrack(3, TrackState::Confirmed, 60, 40)});
+    ASSERT_EQ(out.rows, 120);
+    ASSERT_EQ(out.cols, 160 + 120);
+    EXPECT_EQ(out.type(), CV_8UC3);
+    EXPECT_EQ(panel.primaryId(), 3u);
+    // The white (grey) image fills the middle of the panel.
+    EXPECT_EQ(out.at<cv::Vec3b>(60, 160 + 60), cv::Vec3b(255, 255, 255));
+}
+
+TEST(RoiPanel, NoTrackGivesAnEmptyPanel) {
+    const cv::Mat view(100, 100, CV_8UC3, cv::Scalar(0, 0, 0));
+    RoiPanel panel;
+    const cv::Mat out = panel.compose(view, view, {makeTrack(1, TrackState::Tentative, 10, 10)});
+    EXPECT_EQ(out.cols, 200);
+    EXPECT_EQ(panel.primaryId(), 0u);
+    EXPECT_TRUE(panel.window().empty());
+}
+
+TEST(RoiPanel, FruitAtTheEdgeIsPaddedNotClipped) {
+    const cv::Mat view(100, 100, CV_8UC3, cv::Scalar(0, 0, 0));
+    RoiPanel panel;
+    const cv::Mat out = panel.compose(view, view, {makeTrack(1, TrackState::Confirmed, -20, 80)});
+    EXPECT_EQ(out.size(), cv::Size(200, 100));
+    EXPECT_LT(panel.window().x, 0.f);
+}
+
+TEST(RoiPanel, KeepsFollowingTheSameFruitWhileItIsShown) {
+    const cv::Mat view(200, 200, CV_8UC3, cv::Scalar(0, 0, 0));
+    RoiPanel panel;
+    Track a = makeTrack(1, TrackState::Confirmed, 20, 20);
+    Track b = makeTrack(2, TrackState::Confirmed, 120, 120);
+    a.confidence = 0.8f;
+    b.confidence = 0.6f;
+    (void)panel.compose(view, view, {a, b});
+    EXPECT_EQ(panel.primaryId(), 1u);  // most confident first
+
+    a.confidence = 0.5f;               // b overtakes, but a is still shown: stay on a
+    (void)panel.compose(view, view, {a, b});
+    EXPECT_EQ(panel.primaryId(), 1u);
+
+    a.state = TrackState::Lost;        // a gone: switch to the best remaining
+    (void)panel.compose(view, view, {a, b});
+    EXPECT_EQ(panel.primaryId(), 2u);
+}
+
+TEST(RoiPanel, WindowIsSmoothedButJumpsToANewFruit) {
+    const cv::Mat view(200, 200, CV_8UC3, cv::Scalar(0, 0, 0));
+    RoiPanel panel;
+    (void)panel.compose(view, view, {makeTrack(1, TrackState::Confirmed, 20, 20)});
+    const float x0 = panel.window().x;
+    (void)panel.compose(view, view, {makeTrack(1, TrackState::Confirmed, 60, 20)});
+    const float moved = panel.window().x - x0;
+    EXPECT_GT(moved, 0.f);
+    EXPECT_LT(moved, 40.f);            // part of the way only
+
+    (void)panel.compose(view, view, {makeTrack(7, TrackState::Confirmed, 140, 140)});
+    EXPECT_EQ(panel.primaryId(), 7u);
+    EXPECT_FLOAT_EQ(panel.window().x, roiWindow(cv::Rect2f(140, 140, 40, 40)).x);
 }

@@ -161,6 +161,7 @@ target_link_libraries(fruitfinder_output
 # ---------------------------------------------------------------------------
 add_library(fruitfinder_viz
     src/viz/overlay.cpp
+    src/viz/roi_panel.cpp
     src/viz/viewer.cpp)
 target_link_libraries(fruitfinder_viz
     PUBLIC fruitfinder_core fruitfinder_detection fruitfinder_tracking opencv_highgui

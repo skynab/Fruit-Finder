@@ -21,6 +21,7 @@ enum class ViewerCommand {
     NextFruit,         // c   (cycle the fruit choice: all, banana, apple, ...)
     ToggleMono,        // m   (colour <-> simulated 8-bit grayscale camera)
     ToggleGroundTruth, // g
+    ToggleRoi,         // z   (zoomed panel of the primary fruit beside the view)
     Snapshot,          // s
     ToggleRecord,      // r
     ToggleFast,        // f   (real time <-> as fast as possible)
