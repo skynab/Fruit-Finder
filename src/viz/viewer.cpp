@@ -4,6 +4,10 @@
 
 #include <opencv2/highgui.hpp>
 
+#ifdef __APPLE__
+#include "macos_window.hpp"
+#endif
+
 namespace fruitfinder {
 
 const char* viewerHelpText() {
@@ -25,6 +29,9 @@ const char* viewerHelpText() {
 
 Viewer::Viewer(std::string title) : title_(std::move(title)) {
     cv::namedWindow(title_, cv::WINDOW_AUTOSIZE);
+#ifdef __APPLE__
+    detail::enableCloseButton(title_);
+#endif
 }
 
 Viewer::~Viewer() {

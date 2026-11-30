@@ -165,6 +165,12 @@ add_library(fruitfinder_viz
 target_link_libraries(fruitfinder_viz
     PUBLIC fruitfinder_core fruitfinder_detection fruitfinder_tracking opencv_highgui
     PRIVATE fruitfinder_options)
+if(APPLE)
+    # OpenCV's Cocoa windows have no close button; this adds one (Objective-C++).
+    enable_language(OBJCXX)
+    target_sources(fruitfinder_viz PRIVATE src/viz/macos_window.mm)
+    target_link_libraries(fruitfinder_viz PRIVATE "-framework AppKit")
+endif()
 
 # ---------------------------------------------------------------------------
 # Application
