@@ -3,7 +3,7 @@
 # YOLOX-Tiny trained on the CPU on Open Images photos, colour only (9 classes, no blueberry;
 # mAP 0.488 / AP50 0.633 on 512 held-out photos). Loses about half its accuracy on grayscale,
 # so tools/run.cmd hands grey frames to fruit_yolox_tiny.yaml when that model exists.
-# tools/run.cmd uses this model by default when models/fruit_colour_tiny.onnx exists
+# tools/run.cmd uses it with -Detector fruit-colour (the default is YOLOX-S)
 # (not downloadable: train and export it, training/README.md "No GPU yet").
 #   fruitfinder --detector=dnn:config/models/fruit_colour_tiny.yaml
 # (Keep comments on their own lines: OpenCV's YAML reader keeps trailing comments.)

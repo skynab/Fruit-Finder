@@ -41,10 +41,10 @@ It runs your CMake with its Visual Studio generator (preset `vs`), which finds t
 compiler by itself, so no Developer PowerShell, `vcvars` or Ninja is needed. It uses
 Visual Studio's bundled vcpkg (or `VCPKG_ROOT` if set), builds `RelWithDebInfo`, and opens
 the viewer on a synthetic scene of fruit crossing paths with a detector and the tracker.
-The detector is our own fruit model (`models\fruit_colour_tiny.onnx`, YOLOX-Tiny trained
-on real photos of 9 fruit; see [training/README.md](training/README.md)) when it is
-there. It is not downloadable, so a fresh clone uses YOLOX-S instead (COCO model: banana,
-apple and orange; downloaded on first use). With Visual Studio 2026, CMake must be 4.2 or
+The detector is YOLOX-S (COCO model: banana, apple and orange; downloaded on first use).
+Our own fruit model (`-Detector fruit-colour`, YOLOX-Tiny trained on real photos of 9
+fruit; see [training/README.md](training/README.md)) knows more fruit but misses too much
+on real webcam scenes to be the default yet. With Visual Studio 2026, CMake must be 4.2 or
 newer.
 The first build compiles OpenCV (about 50 minutes); after that it only rebuilds what
 changed. Common variations:
@@ -52,13 +52,13 @@ changed. Common variations:
 ```powershell
 tools\run.cmd -Webcam                                   # live webcam 0 (async: smooth view, detector beside it)
 tools\run.cmd -Webcam -Sync                             # one detection per shown frame (~3 fps with YOLOX-S on a CPU)
-tools\run.cmd -Webcam -Detector yolox-s                 # the COCO model even when the fruit model is there
+tools\run.cmd -Webcam -Detector fruit-colour            # our 9-fruit model (models\fruit_colour_tiny.onnx) instead of YOLOX-S
 tools\run.cmd -Webcam -Detector classical               # colour rules: all 10 classes, fast, easily fooled by real scenes
 tools\run.cmd -Source video:clips/apples.mp4 --tracks_csv=tracks.csv
 tools\run.cmd -Source synthetic:config/scenes/tracking_occlusion.yaml -Eval -Headless -Frames 600
 ```
 
-Options: `-Source`, `-Webcam`, `-Detector` (`auto` (default: `fruit-colour` if its model is there, else `yolox-s`), `fruit-colour` (our colour model),
+Options: `-Source`, `-Webcam`, `-Detector` (`auto` (default: `yolox-s`), `fruit-colour` (our colour model),
 `yolox-s`, `yolox-nano`, `fruit` (our grey-capable model, once trained), `classical`,
 `oracle`, `none` or any `--detector=` value), `-Eval`, `-Headless`, `-Frames N`, `-Preset`
 (`vs-release`, `vs-debug`, or the Ninja presets `msvc-release`/`msvc-debug`), `-Rebuild`,
@@ -559,9 +559,10 @@ Measured on the dev PC's webcam (dim room, a banana YOLOX-S scores at about 0.2,
 0.15): async tracked it in 512 of 600 frames at 28 fps with the detector at 2.4 Hz; the same
 scene replayed through both modes gave 246/300 frames async and 186/300 synchronous.
 YOLOX-Nano is 7x faster (48 ms) but did not see that banana (scores below 0.1) and reported
-a false orange, so YOLOX-S is the default among the downloadable models. Where
-`models\fruit_colour_tiny.onnx` has been trained, `tools\run.cmd` uses that instead (the
-same webcam: a banana at 0.7, view at 31 fps, detector at about 5 Hz).
+a false orange, so YOLOX-S is the default. `models\fruit_colour_tiny.onnx` (`-Detector
+fruit-colour`) scored a banana at 0.7 on the same webcam (view at 31 fps, detector at about
+5 Hz), but missed a backlit green banana that YOLOX-S scored at 0.82, so it is no longer the
+default.
 
 ```powershell
 # 500 fps grayscale, a 35 ms detector emulated by the oracle, real time
