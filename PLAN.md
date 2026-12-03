@@ -827,6 +827,13 @@ Next, roughly in order (what each needs in brackets):
 4. Phase 4: gather real images (Open Images + own footage, including grayscale frames
    from the OptiTrack cameras), train the custom detector, export ONNX, measure
    per-class accuracy on real images [NVIDIA GPU machine; footage from step 3].
+   **Tooling done (2026-12-02):** `fruitfinder_dataset --footage=SOURCE --truth=LABELS`
+   turns a labelled recording (the same CVAT MOT 1.1 / CSV labels `--truth` scores) into a
+   COCO set for `merge_coco.py`: grey frames stay one-channel PNG, `--every` thins near-copy
+   frames, `--val` holds out the end of the clip as one block, occluded boxes are kept,
+   frames without fruit are kept as negatives (training/README.md, *Your own footage*).
+   Checked end to end on a recorded 500 fps grey scene. Left: record and label real
+   OptiTrack clips, then fine-tune the grey model on them and score it on a held-out clip.
 5. Phase 6: multi-camera sync (SDK frame groups) [two or more cameras].
 6. Real two-machine test of frame streaming (bandwidth, drops) [second PC, wired link].
 7. Small fruit: tiled or ROI inference for blueberries/single grapes, decided on the

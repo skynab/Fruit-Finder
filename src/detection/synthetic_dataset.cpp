@@ -13,6 +13,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "fruitfinder/core/log.hpp"
+#include "fruitfinder/detection/coco_writer.hpp"
 
 namespace fs = std::filesystem;
 
@@ -178,15 +179,6 @@ cv::Mat randomCutout(cv::RNG& rng, const CutoutLibrary& lib, const std::string& 
         return img;
     }
     return {};
-}
-
-std::string jsonEscape(const std::string& s) {
-    std::string out;
-    for (char ch : s) {
-        if (ch == '"' || ch == '\\') out += '\\';
-        out += ch;
-    }
-    return out;
 }
 
 }  // namespace
@@ -360,13 +352,9 @@ TrainingSample renderTrainingSample(const SynthScene& scene_in, cv::RNG& rng,
 }
 
 std::optional<DatasetStats> generateSyntheticDataset(const fs::path& out, const DatasetOptions& opts) {
-    std::error_code ec;
-    for (const char* sub : {"train2017", "val2017", "annotations"}) {
-        fs::create_directories(out / sub, ec);
-        if (ec) {
-            logError("Could not create " + (out / sub).string() + ": " + ec.message());
-            return std::nullopt;
-        }
+    CocoWriter writer;
+    if (!writer.open(out, "Fruit-Finder synthetic fruit dataset")) {
+        return std::nullopt;
     }
     const auto assets = loadDatasetAssets(opts);
     if (!assets) {
@@ -384,12 +372,6 @@ std::optional<DatasetStats> generateSyntheticDataset(const fs::path& out, const 
     DatasetStats stats;
     const int n_val = static_cast<int>(std::lround(opts.count * std::clamp(opts.val_fraction, 0.0, 1.0)));
 
-    struct Split {
-        std::ostringstream images, annotations;
-        bool first_image = true, first_ann = true;
-        int ann_id = 1;
-    } splits[2];  // 0 = train, 1 = val
-
     const std::vector<int> jpeg = {cv::IMWRITE_JPEG_QUALITY, opts.jpeg_quality};
     for (int i = 0; i < opts.count; ++i) {
         const bool val = i >= opts.count - n_val;
@@ -402,66 +384,23 @@ std::optional<DatasetStats> generateSyntheticDataset(const fs::path& out, const 
         }
         const int image_id = i + 1;
         const std::string name = cv::format("%06d.jpg", image_id);
-        const fs::path file = out / (val ? "val2017" : "train2017") / name;
-        if (!cv::imwrite(file.string(), sample.image, jpeg)) {
-            logError("Could not write " + file.string());
+        if (!writer.add(val, image_id, name, sample.image, sample.boxes, jpeg)) {
             return std::nullopt;
         }
         if (i < opts.preview) {
-            cv::Mat vis;
-            if (sample.image.channels() == 1) {
-                cv::cvtColor(sample.image, vis, cv::COLOR_GRAY2BGR);
-            } else {
-                vis = sample.image.clone();
-            }
-            for (const auto& [cls, b] : sample.boxes) {
-                cv::rectangle(vis, cv::Rect(b), fruitColor(cls), 1, cv::LINE_AA);
-                cv::putText(vis, toString(cls), {static_cast<int>(b.x), std::max(10, static_cast<int>(b.y) - 3)},
-                            cv::FONT_HERSHEY_SIMPLEX, 0.4, fruitColor(cls), 1, cv::LINE_AA);
-            }
-            fs::create_directories(out / "preview", ec);
-            cv::imwrite((out / "preview" / name).string(), vis, jpeg);
+            writer.writePreview(name, sample.image, sample.boxes, jpeg);
         }
-        Split& sp = splits[val ? 1 : 0];
-        sp.images << (sp.first_image ? "" : ",\n") << "    {\"id\": " << image_id << ", \"file_name\": \""
-                  << name << "\", \"width\": " << sample.image.cols << ", \"height\": " << sample.image.rows
-                  << "}";
-        sp.first_image = false;
-        for (const auto& [cls, b] : sample.boxes) {
-            sp.annotations << (sp.first_ann ? "" : ",\n") << "    {\"id\": " << sp.ann_id++
-                           << ", \"image_id\": " << image_id
-                           << ", \"category_id\": " << static_cast<int>(cls) + 1
-                           << cv::format(", \"bbox\": [%.2f, %.2f, %.2f, %.2f], \"area\": %.2f",
-                                         b.x, b.y, b.width, b.height, b.area())
-                           << ", \"iscrowd\": 0}";
-            sp.first_ann = false;
+        for (const auto& b : sample.boxes) {
             ++stats.objects;
-            ++stats.per_class[static_cast<size_t>(cls)];
+            ++stats.per_class[static_cast<size_t>(b.first)];
         }
         (val ? stats.val_images : stats.train_images)++;
         if ((i + 1) % 200 == 0) {
             logInfo(cv::format("  %d / %d images", i + 1, opts.count));
         }
     }
-
-    std::ostringstream categories;
-    for (int c = 0; c < kFruitClassCount; ++c) {
-        categories << (c ? ",\n" : "") << "    {\"id\": " << c + 1 << ", \"name\": \""
-                   << jsonEscape(toString(static_cast<FruitClass>(c)))
-                   << "\", \"supercategory\": \"fruit\"}";
-    }
-    const char* ann_names[2] = {"instances_train2017.json", "instances_val2017.json"};
-    for (int k = 0; k < 2; ++k) {
-        std::ofstream js(out / "annotations" / ann_names[k], std::ios::out | std::ios::trunc);
-        if (!js) {
-            logError("Could not write annotations");
-            return std::nullopt;
-        }
-        js << "{\n  \"info\": {\"description\": \"Fruit-Finder synthetic fruit dataset\", "
-              "\"version\": \"1\"},\n  \"licenses\": [],\n  \"images\": [\n"
-           << splits[k].images.str() << "\n  ],\n  \"annotations\": [\n"
-           << splits[k].annotations.str() << "\n  ],\n  \"categories\": [\n" << categories.str()
-           << "\n  ]\n}\n";
+    if (!writer.finish()) {
+        return std::nullopt;
     }
 
     // Human-readable summary (also documents the class order for the model config).

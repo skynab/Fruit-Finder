@@ -51,13 +51,51 @@ and grayscale.
 | **Synthetic** | `fruitfinder_dataset --out=data/fruit_synth --count=20000 --preview=20` | generated here; no restrictions |
 | **Cut and paste** (real fruit in synthetic scenes) | `make_cutouts.py`, then `fruitfinder_dataset --cutouts=...`, below | cutouts keep their photo's license (Open Images: as above; attribution in `cutouts.csv`) |
 | **Open Images V7** (real photos of 9 classes; no blueberry) | `get_openimages.py`, below | annotations CC BY 4.0; images listed by Google as CC BY 2.0 — attribution needed (kept in `attribution.csv`); legal review before shipping weights |
-| **Your own footage** (most important) | record with `fruitfinder --record=...`, extract frames, label in CVAT or Label Studio, export COCO | yours |
+| **Your own footage** (most important) | record with `fruitfinder --record=...`, label in CVAT, then `fruitfinder_dataset --footage=... --truth=...`, below | yours |
 
 For the OptiTrack path, label real **grayscale** frames from the actual cameras and
 lighting; even a few hundred help more than thousands of synthetic images. A model trained
 on colour does not carry over: on the Open Images test photos converted to grey, the
 CPU-trained YOLOX-Tiny drops from mAP 0.41 to 0.20, and orange, strawberry and watermelon
 fall to AP50 ≈ 0.04 (details in [PLAN.md](../PLAN.md), Phase 4 status).
+
+### Your own footage (grayscale camera frames)
+
+The same hand labels that score a recording (`fruitfinder --truth`, main README, *Scoring
+real footage*) turn it into training data, so one labelling pass serves both:
+
+```sh
+# 1. Record the real scene with the real camera (OptiTrack: 8-bit grey).
+fruitfinder --source=optitrack --record=recordings/ot1
+# 2. Export PNG frames, label them in CVAT as rectangle tracks, export MOT 1.1 and unzip
+#    to labels/ot1 (main README, "Scoring real footage", steps 2-4).
+# 3. Labelled frames -> COCO, every 4th frame, the last 20 % of the clip as val:
+fruitfinder_dataset --footage=replay:recordings/ot1 --truth=labels/ot1 \
+    --out=data/footage/ot1 --every=4 --val=0.2 --prefix=ot1_ --preview=20
+```
+
+`--footage` takes a recording (`replay:DIR`, raw or PNG), a video file (`video:PATH`) or an
+image folder (`images:DIR`); `--truth` takes a CVAT *MOT 1.1* export or a ground-truth CSV,
+exactly as `fruitfinder --truth` does. Only frames in the labelled range are written, as
+lossless PNG; grey frames stay one-channel (YOLOX reads them as three equal channels, as
+`DnnDetector` feeds Mono8 frames). Then merge it like any other set (`merge_coco.py`, below).
+
+- **`--every=N`** keeps every Nth labelled frame. At 240-500 fps neighbouring frames are
+  near copies; a few hundred varied frames help more than thousands of similar ones.
+- **`--val=F`** puts the last share F of the kept frames into `val2017` as one block (default
+  0: all train). A random split would put near copies on both sides and flatter the score.
+  Better still, label a separate clip (another day, other fruit positions) and use it only
+  as `--val` in `merge_coco.py`.
+- **Occluded boxes are kept** as normal boxes: the fruit is there, and leaving it out would
+  teach the model that it is background. Mark a fruit as *outside* in CVAT when it is fully
+  hidden. Labels that are not fruit names (a hand) are dropped.
+- **Frames without fruit** in the labelled range are kept as images with no boxes: the real
+  scene as negative examples. `--keep_empty=0` drops them.
+- **`--mono=1`** converts colour footage (a webcam) to 8-bit grey, e.g. to make a grey val
+  set; for training, colour frames are fine as they are, since the experiments turn half of
+  all images grey anyway (*Grayscale*, below).
+- `--prefix` names the files (e.g. after the clip); `--preview=N` saves the first N images
+  with their boxes drawn, to check that labels and frames line up.
 
 ### Open Images
 

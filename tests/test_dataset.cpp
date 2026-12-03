@@ -8,7 +8,12 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "fruitfinder/detection/footage_dataset.hpp"
 #include "fruitfinder/detection/synthetic_dataset.hpp"
+#include "fruitfinder/io/label_truth.hpp"
+#include "fruitfinder/io/recording.hpp"
+#include "fruitfinder/sources/opencv_sources.hpp"
+#include "fruitfinder/sources/replay_source.hpp"
 #include "test_utils.hpp"
 
 using namespace fruitfinder;
@@ -31,6 +36,69 @@ std::string readFile(const fs::path& p) {
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
+}
+
+void writeText(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary);
+    f << text;
+}
+
+/// A raw Mono8 recording, 160x120, of 10 frames with ids 500-504 and 506-510 (505 was
+/// dropped). Frame k (0-based position) is filled with grey level 10 * (k + 1).
+fs::path writeMonoRecording(const fs::path& dir) {
+    Recorder rec;
+    RecordingInfo info{{160, 120}, PixelFormat::Mono8, 240.0, "test camera"};
+    EXPECT_TRUE(rec.open(dir, info));
+    const uint64_t ids[] = {500, 501, 502, 503, 504, 506, 507, 508, 509, 510};
+    for (int k = 0; k < 10; ++k) {
+        Frame f;
+        f.id = ids[k];
+        f.t_ns = static_cast<int64_t>(ids[k]) * 4'166'667;
+        f.format = PixelFormat::Mono8;
+        f.image = cv::Mat(120, 160, CV_8UC1, cv::Scalar(10 * (k + 1)));
+        EXPECT_TRUE(rec.write(f));
+    }
+    rec.close();
+    return dir;
+}
+
+/// CVAT MOT 1.1 labels for writeMonoRecording: labelled frames 2-9 (ids 501-509).
+fs::path writeMotLabels(const fs::path& dir) {
+    writeText(dir / "gt" / "labels.txt", "apple\nbanana\norange\nlemon\nperson\n");
+    writeText(dir / "gt" / "gt.txt",
+              "2,1,10,10,30,30,1,1,1.0\n"     // id 501: apple
+              "2,9,50,50,20,20,1,5,1.0\n"     // id 501: a person, not a fruit
+              "4,2,100,80,80,60,1,2,0.0\n"    // id 503: occluded banana, partly off-image
+              "5,3,20,30,25,25,1,3,1.0\n"     // id 504: orange
+              "7,3,24,30,25,25,1,3,1.0\n"     // id 507: orange
+              "9,4,60,40,20,15,1,4,1.0\n");   // id 509: lemon (ids 502, 506, 508: no fruit)
+    return dir;
+}
+
+struct Coco {
+    std::vector<std::string> files;
+    std::vector<int> image_ids, ann_image_ids, categories;
+    std::vector<cv::Rect2f> boxes;
+};
+
+Coco readCoco(const fs::path& json) {
+    Coco c;
+    cv::FileStorage fsr(json.string(), cv::FileStorage::READ | cv::FileStorage::FORMAT_JSON);
+    EXPECT_TRUE(fsr.isOpened()) << json;
+    for (const auto& img : fsr["images"]) {
+        c.files.push_back(static_cast<std::string>(img["file_name"]));
+        c.image_ids.push_back(static_cast<int>(img["id"]));
+    }
+    for (const auto& a : fsr["annotations"]) {
+        c.ann_image_ids.push_back(static_cast<int>(a["image_id"]));
+        c.categories.push_back(static_cast<int>(a["category_id"]));
+        const cv::FileNode b = a["bbox"];
+        c.boxes.emplace_back(static_cast<float>(b[0]), static_cast<float>(b[1]),
+                             static_cast<float>(b[2]), static_cast<float>(b[3]));
+    }
+    EXPECT_EQ(fsr["categories"].size(), 10u);
+    return c;
 }
 
 }  // namespace
@@ -174,4 +242,109 @@ TEST(SyntheticDataset, PastesCutoutsOnBackgroundPhotos) {
     bad.cutouts = tmp.path() / "nowhere";  // a named but missing folder is an error
     EXPECT_FALSE(loadDatasetAssets(bad).has_value());
     EXPECT_FALSE(generateSyntheticDataset(tmp.path() / "out", bad).has_value());
+}
+
+TEST(FootageDataset, WritesLabelledGreyFramesAsCoco) {
+    test::TempDir tmp;
+    ReplaySource replay(writeMonoRecording(tmp.path() / "rec"));
+    ASSERT_TRUE(replay.open());
+    const auto labels = LabelTruth::load(writeMotLabels(tmp.path() / "labels"), replay.frameIds());
+    ASSERT_TRUE(labels.has_value());
+
+    FootageDatasetOptions o;
+    o.val_fraction = 0.25;  // 8 labelled frames: the last 2 go to val
+    o.preview = 1;
+    const fs::path out = tmp.path() / "out";
+    const auto stats = writeFootageDataset(replay, *labels, replay.frameIds(), out, o);
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(stats->train_images, 6);
+    EXPECT_EQ(stats->val_images, 2);
+    EXPECT_EQ(stats->empty_images, 3);  // ids 502, 506, 508: the scene without fruit
+    EXPECT_EQ(stats->objects, 5);
+    EXPECT_EQ(stats->skipped_boxes, 1);  // the person
+    EXPECT_EQ(stats->per_class[static_cast<size_t>(FruitClass::Orange)], 2);
+
+    const Coco train = readCoco(out / "annotations" / "instances_train2017.json");
+    const Coco val = readCoco(out / "annotations" / "instances_val2017.json");
+    EXPECT_EQ(train.files, (std::vector<std::string>{"00000501.png", "00000502.png", "00000503.png",
+                                                     "00000504.png", "00000506.png", "00000507.png"}));
+    EXPECT_EQ(val.files, (std::vector<std::string>{"00000508.png", "00000509.png"}));
+    EXPECT_EQ(val.image_ids, (std::vector<int>{7, 8}));  // unique across both splits
+    // apple, banana, orange, orange in train; lemon in val.
+    EXPECT_EQ(train.categories, (std::vector<int>{2, 1, 3, 3}));
+    EXPECT_EQ(train.ann_image_ids, (std::vector<int>{1, 3, 4, 6}));
+    EXPECT_EQ(train.boxes[0], cv::Rect2f(10, 10, 30, 30));
+    EXPECT_EQ(train.boxes[1], cv::Rect2f(100, 80, 60, 40));  // clipped; kept though occluded
+    EXPECT_EQ(val.categories, (std::vector<int>{4}));
+
+    // Grey frames stay one-channel, pixel for pixel (PNG), and are the right frames.
+    const cv::Mat img = cv::imread((out / "train2017" / "00000503.png").string(), cv::IMREAD_UNCHANGED);
+    ASSERT_FALSE(img.empty());
+    EXPECT_EQ(img.type(), CV_8UC1);
+    EXPECT_EQ(img.size(), cv::Size(160, 120));
+    EXPECT_EQ(img.at<uint8_t>(5, 5), 40);  // position 3
+    EXPECT_FALSE(fs::exists(out / "train2017" / "00000500.png"));  // before the labels
+    EXPECT_FALSE(fs::exists(out / "val2017" / "00000510.png"));    // after them
+    EXPECT_TRUE(fs::exists(out / "preview" / "00000501.png"));
+    EXPECT_TRUE(fs::exists(out / "dataset.yaml"));
+}
+
+TEST(FootageDataset, ThinsFramesAndDropsEmptyOnes) {
+    test::TempDir tmp;
+    ReplaySource replay(writeMonoRecording(tmp.path() / "rec"));
+    ASSERT_TRUE(replay.open());
+    const auto labels = LabelTruth::load(writeMotLabels(tmp.path() / "labels"), replay.frameIds());
+    ASSERT_TRUE(labels.has_value());
+
+    FootageDatasetOptions o;
+    o.every = 2;  // labelled frames 0, 2, 4, 6: ids 501, 503, 506, 508
+    o.keep_empty = false;  // 506 and 508 have no fruit
+    o.name_prefix = "clip1_";
+    const fs::path out = tmp.path() / "out";
+    const auto stats = writeFootageDataset(replay, *labels, replay.frameIds(), out, o);
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(stats->train_images, 2);
+    EXPECT_EQ(stats->val_images, 0);
+    EXPECT_EQ(stats->empty_images, 0);
+    const Coco train = readCoco(out / "annotations" / "instances_train2017.json");
+    EXPECT_EQ(train.files, (std::vector<std::string>{"clip1_00000501.png", "clip1_00000503.png"}));
+    EXPECT_TRUE(readCoco(out / "annotations" / "instances_val2017.json").files.empty());
+}
+
+TEST(FootageDataset, ConvertsColourImageFoldersToGrey) {
+    test::TempDir tmp;
+    fs::create_directories(tmp.path() / "frames");
+    for (int i = 0; i < 4; ++i) {
+        const cv::Mat img(60, 80, CV_8UC3, cv::Scalar(0, 0, 200));  // red
+        ASSERT_TRUE(cv::imwrite((tmp.path() / "frames" / cv::format("f%d.png", i)).string(), img));
+    }
+    // Ground-truth CSV: frame = position in the folder (0-based).
+    writeText(tmp.path() / "truth.csv", "frame,label,x,y,w,h\n1,Strawberry,5,5,10,12\n2,pear,30,20,10,15\n");
+    ImageSequenceSource src(tmp.path() / "frames", 30.0);
+    ASSERT_TRUE(src.open());
+    const auto labels = LabelTruth::load(tmp.path() / "truth.csv");
+    ASSERT_TRUE(labels.has_value());
+
+    FootageDatasetOptions o;
+    o.mono = true;
+    const fs::path out = tmp.path() / "out";
+    const auto stats = writeFootageDataset(src, *labels, {}, out, o);
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(stats->train_images, 2);
+    EXPECT_EQ(stats->per_class[static_cast<size_t>(FruitClass::Strawberry)], 1);
+    EXPECT_EQ(stats->per_class[static_cast<size_t>(FruitClass::Pear)], 1);
+    const cv::Mat img = cv::imread((out / "train2017" / "00000001.png").string(), cv::IMREAD_UNCHANGED);
+    ASSERT_FALSE(img.empty());
+    EXPECT_EQ(img.type(), CV_8UC1);
+}
+
+TEST(FootageDataset, FailsWhenLabelsDoNotMatchTheFootage) {
+    test::TempDir tmp;
+    ReplaySource replay(writeMonoRecording(tmp.path() / "rec"));
+    ASSERT_TRUE(replay.open());
+    writeText(tmp.path() / "truth.csv", "frame,label,x,y,w,h\n9000,apple,5,5,10,10\n");
+    const auto labels = LabelTruth::load(tmp.path() / "truth.csv");
+    ASSERT_TRUE(labels.has_value());
+    EXPECT_FALSE(writeFootageDataset(replay, *labels, replay.frameIds(), tmp.path() / "out", {})
+                     .has_value());
 }

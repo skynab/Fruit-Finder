@@ -109,6 +109,7 @@ add_library(fruitfinder_detection
     src/detection/background_detector.cpp
     src/detection/detection_filter.cpp
     src/detection/classical_detector.cpp
+    src/detection/coco_writer.cpp
     src/detection/detection.cpp
     src/detection/detector_factory.cpp
     src/detection/dnn_detector.cpp
@@ -117,6 +118,7 @@ add_library(fruitfinder_detection
     src/detection/motion_gated_detector.cpp
     src/detection/fruit.cpp
     src/detection/fruit_shape.cpp
+    src/detection/footage_dataset.cpp
     src/detection/oracle_detector.cpp
     src/detection/synthetic_dataset.cpp)
 target_link_libraries(fruitfinder_detection

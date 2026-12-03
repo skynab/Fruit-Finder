@@ -376,7 +376,17 @@ cluttered backgrounds, blur and noise; by default half the images are grayscale.
 ```
 
 `--preview=N` saves the first N images with their boxes drawn, to check labels by eye.
-About 30 images/s on the dev PC. Setting up the training environment, a one-minute check
+About 30 images/s on the dev PC.
+
+`--footage=SOURCE --truth=LABELS` instead turns hand-labelled real footage (a recording,
+video or image folder, with the same labels `--truth` scores) into the same COCO layout:
+the way real grayscale frames from the OptiTrack cameras get into the training set.
+
+```powershell
+.\build\msvc-release\fruitfinder_dataset.exe --footage=replay:recordings/ot1 --truth=labels/ot1 --out=data/footage/ot1 --every=4 --val=0.2
+```
+
+Setting up the training environment, a one-minute check
 of the whole chain (`training/smoke_test.py`), merging with real photos, training and ONNX
 export are described in [training/README.md](training/README.md).
 
