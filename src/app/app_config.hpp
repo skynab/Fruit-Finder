@@ -34,6 +34,8 @@ struct AppConfig {
     std::string detector = "none"; ///< none | classical | dnn:MODEL.yaml | MODEL.onnx
     std::string mono_detector;     ///< detector for grayscale frames (empty = --detector)
     std::string catalog;           ///< fruit catalog YAML (empty = built-in)
+    double tile_zoom = 1.0;        ///< tiled:SPEC: network pixels per frame pixel in the tiles
+    std::string tile_roi;          ///< tiled:SPEC: tile only x,y,w,h (frame pixels; empty = all)
     bool eval = false;             ///< score detections/tracks against ground truth
     std::string truth;             ///< labels for --eval on recorded footage (label_truth.hpp)
     double oracle_noise = 0.0;     ///< --detector=oracle: box centre jitter, px

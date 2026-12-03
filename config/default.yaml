@@ -37,6 +37,11 @@ loop: 0
 detector: "none"
 # catalog: fruit catalog for the classical detector ("" = built-in)
 catalog: ""
+# tile_zoom, tile_roi: detector tiled:SPEC (small fruit). Network pixels per frame pixel in
+# the tiles (2 finds smaller fruit at 4x the cost), and the part of the frame to tile as
+# "x,y,w,h" ("" = all of it)
+tile_zoom: 1.0
+tile_roi: ""
 # eval: 1 = score detections (and tracks) against synthetic ground truth
 eval: 0
 # oracle_*: degrade the synthetic "oracle" detector (--detector=oracle)

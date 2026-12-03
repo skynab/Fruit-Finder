@@ -120,7 +120,8 @@ add_library(fruitfinder_detection
     src/detection/fruit_shape.cpp
     src/detection/footage_dataset.cpp
     src/detection/oracle_detector.cpp
-    src/detection/synthetic_dataset.cpp)
+    src/detection/synthetic_dataset.cpp
+    src/detection/tiled_detector.cpp)
 target_link_libraries(fruitfinder_detection
     PUBLIC fruitfinder_core opencv_dnn
     PRIVATE fruitfinder_options)

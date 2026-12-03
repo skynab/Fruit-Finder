@@ -52,6 +52,8 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "detector", cfg.detector);
         readInto(root, "mono_detector", cfg.mono_detector);
         readInto(root, "catalog", cfg.catalog);
+        readInto(root, "tile_zoom", cfg.tile_zoom);
+        readInto(root, "tile_roi", cfg.tile_roi);
         readInto(root, "eval", cfg.eval);
         readInto(root, "oracle_noise", cfg.oracle_noise);
         readInto(root, "oracle_miss", cfg.oracle_miss);

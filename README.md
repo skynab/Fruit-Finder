@@ -202,6 +202,7 @@ other folder = images, `.yaml` = synthetic scene, other file = video).
 | `background` | anything that moves in front of a fixed camera and a learned picture of the empty scene. Grayscale or colour, ~1–3 ms per frame. Reports *where* fruit are, not which (class `unknown`); still fruit are not found. See *Background detector* below |
 | `motion:SPEC` | fixed camera: runs SPEC (e.g. `dnn:config/models/yolox_s_coco.yaml`) only on crops around what moved, and drops its detections on things that never move. Much faster when few fruit move; still fruit are not found. See *Motion gate* below |
 | `blobs:SPEC` | fixed camera, for grayscale or blurred frames: every moving blob from the background detector, named by SPEC where it is sure (`unknown` otherwise). Tracks as well as `background`, plus names. See *Blobs with names* below |
+| `tiled:SPEC` | small fruit (blueberries, fruit far from the camera): SPEC on overlapping full-resolution tiles of the frame plus one full-frame pass, merged. `--tile_zoom=2` enlarges the tiles for even smaller fruit. Costs several full-frame passes. See *Small fruit* below |
 | `oracle` | synthetic sources only: the exact ground truth as detections, optionally degraded with `--oracle_noise=PX`, `--oracle_miss=RATE`, `--oracle_fp=PER_FRAME`. Like a real detector it does not see fruit hidden behind others, and reports only the visible part of partly hidden ones. Tests the tracker independently of detector quality. |
 
 The YOLOX models are not in git. Download them (Apache-2.0, checksums verified) with:
@@ -360,6 +361,47 @@ model can give them; how many depends on the model, and the grey model barely kn
 drawn grey fruit (real footage and a better grey model will raise it). In colour, where
 the model is good, use `motion:` instead: background blobs are looser boxes (shadows
 included), and on colour `tracking_crossing` `motion:` scores MOTA 0.51 against 0.27.
+
+### Small fruit (`--detector=tiled:SPEC`)
+
+A network with a fixed input shrinks the whole frame into it: a 1280-px frame into
+YOLOX's 640 px halves every fruit, and a 7-px blueberry becomes 3.5 px, too small to find.
+`tiled:` runs SPEC on overlapping tiles of the frame at full resolution instead, plus one
+full-frame pass for fruit too big for the tiles, and merges the results:
+
+- **Tiles** are the network's input size in frame pixels (`--tile_zoom=Z` makes them Z
+  times smaller and enlarges them Z times into the network), spread evenly with at least
+  a quarter of a tile shared between neighbours, so a fruit up to about that size is whole
+  in some tile.
+- **Cut fruit:** a tile's detection that touches one of its inner edges (not the frame's) is
+  a piece of a fruit that is whole in a neighbouring tile or in the full-frame pass, so it
+  is dropped; so is a box near an inner edge that lies inside a bigger box of the same
+  class from the full-frame pass (the model's box of a cut piece often stops short of the
+  cut). Duplicates across tiles are merged, and one fruit keeps one class.
+- **Cost** is about (tiled area × zoom²) / network area passes, plus the full-frame one:
+  7 passes for 1280×1024 at YOLOX's 640 px, 21 at `--tile_zoom=2`. `--tile_roi=x,y,w,h`
+  tiles only the part of the frame where small fruit can be (the table, the conveyor); the
+  full-frame pass still sees everything. A frame that fits in one tile gets one plain pass.
+
+Measured on [small_fruit](config/scenes/small_fruit.yaml) (1280×1024, eight fruit of
+24–64 px, one medium and two big ones; YOLOX-S COCO, 40–60 frames, macOS dev Mac):
+
+| Detector | Recall | Precision | MOTA (`--track`) | ms / frame |
+|---|---|---|---|---|
+| `dnn:` (full frame) | 0.21 | 1.00 | 0.20 | ~140 |
+| `tiled:dnn:` | 0.38–0.40 | 1.00 | — | ~930 |
+| `tiled:dnn:` `--tile_zoom=1.5` | 0.73 | 0.99 | — | ~1,800 |
+| `tiled:dnn:` `--tile_zoom=2` | 0.95 | 1.00 | 0.92 | ~2,700 |
+| `tiled:dnn:` `--tile_zoom=2 --tile_roi=0,512,1280,512` (lower half only) | 0.54 | 1.00 | — | ~1,500 |
+
+The drawn 25-px fruit are below what the COCO model recognises at 1:1, so zoom is what
+finds them; on real footage the right zoom depends on the fruit's size in pixels and the
+model (a model trained with small fruit needs less). Big fruit are unaffected: on
+`fruit_table` tiled and full-frame score the same. YOLOX-Nano tiled at zoom 2 finds about as
+many fruit but calls many small oranges apples (recall 0.72 counting the class), at ~1,800
+ms. With `--async`, the tracker's per-frame template refinement should cover the frames
+between the slow passes (not measured on this scene yet). Tiling works with any SPEC
+(`tiled:classical`, inside `motion:`, and as `--mono_detector=tiled:...`).
 
 `--build_info` prints how OpenCV was built (threads, SIMD), useful when checking speed.
 
@@ -609,6 +651,8 @@ Micro-benchmarks and a deterministic latency simulation:
 | `--loop` | Restart file sources at the end |
 | `--mono` | Start with mono on: detect and track on 8-bit grayscale, like an OptiTrack camera (works with `--async` too). Viewer: **Mono** slider or **m** key |
 | `--mono_detector=SPEC` | Detector for grayscale frames (same values as `--detector`), e.g. a grayscale-trained `dnn:config/models/fruit_yolox_tiny.yaml`; colour frames keep `--detector` |
+| `--tile_zoom=Z` | `tiled:SPEC`: network pixels per frame pixel in the tiles (default 1; 2 finds smaller fruit at 4× the cost) |
+| `--tile_roi=x,y,w,h` | `tiled:SPEC`: tile only this part of the frame, in pixels (default: all of it) |
 | `--record=DIR` | Record every frame into `DIR` (works in `--async` mode too) |
 | `--record_format=raw\|png` | `raw` (default): one `frames.bin`, fast enough for 500 fps; `png`: one image per frame, smaller but slow |
 | `--record_dir=DIR` | Where the **r** key puts recordings (default `recordings/`) |
@@ -705,6 +749,7 @@ textured background (`shaded: 0` gives the old flat look).
 | [tracking_lookalike](config/scenes/tracking_lookalike.yaml) | same-class fruit in different colours crossing (use `--detector=oracle`) |
 | [tracking_thrown_240](config/scenes/tracking_thrown_240.yaml) | juggled fruit at 240 fps with motion blur |
 | [highspeed_mono](config/scenes/highspeed_mono.yaml) | thrown fruit, 1280×1024 grayscale at 500 fps (OptiTrack-like) |
+| [small_fruit](config/scenes/small_fruit.yaml) | 20–60 px fruit (and two big ones) at 1280×1024, for `tiled:` (COCO classes only) |
 
 Any scene can show real fruit instead of drawn ones: `--cutouts=data/cutouts` replaces
 each fruit with a photo cutout of its class (a scene file can also say `cutouts: DIR`).

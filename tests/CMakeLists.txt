@@ -16,6 +16,7 @@ add_executable(fruitfinder_tests
     test_sources.cpp
     test_stream.cpp
     test_synthetic.cpp
+    test_tiled.cpp
     test_pipeline.cpp
     test_shape.cpp
     test_tracking.cpp

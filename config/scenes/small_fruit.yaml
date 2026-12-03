@@ -1,0 +1,88 @@
+%YAML:1.0
+---
+# Small fruit: a 1280x1024 camera far from a table, so most fruit are 20-60 px, plus two big
+# ones close to the camera. A full-frame pass at 640 px halves every fruit; tiled inference
+# (--detector=tiled:SPEC) looks at full resolution. COCO classes only (banana, apple,
+# orange), so the pretrained YOLOX models can be scored on it.
+#   fruitfinder --source=synthetic:config/scenes/small_fruit.yaml --detector=tiled:dnn:config/models/yolox_s_coco.yaml --eval
+
+width: 1280
+height: 1024
+fps: 30
+duration_s: 20
+background: [95, 125, 150]
+background_texture: 0.8
+noise_sigma: 2.0
+seed: 77
+
+objects:
+  # Small fruit spread over the frame (tile edges at 1280x1024, net 640: x 320/640/960,
+  # y 384/640), some drifting across them.
+  - label: apple
+    size: [30, 28]
+    color: [40, 40, 185]
+    position: [150, 140]
+    velocity: [12, 6]
+  - label: apple
+    size: [26, 25]
+    color: [40, 110, 150]
+    position: [620, 300]
+    velocity: [8, 4]
+  - label: apple
+    size: [34, 32]
+    color: [45, 45, 195]
+    position: [1100, 850]
+    velocity: [-10, -5]
+  - label: orange
+    size: [28, 28]
+    color: [20, 135, 245]
+    position: [400, 650]
+    velocity: [6, -3]
+  - label: orange
+    size: [24, 24]
+    color: [25, 145, 250]
+    position: [960, 200]
+    velocity: [-5, 9]
+  - label: orange
+    size: [36, 36]
+    color: [20, 140, 240]
+    motion: circle
+    position: [800, 640]
+    radius: 40
+    angular_speed: 0.3
+  - label: banana
+    shape: banana
+    size: [64, 16]
+    color: [40, 215, 235]
+    angle_deg: 30
+    spin_deg_s: 10
+    position: [250, 900]
+    velocity: [15, -4]
+  - label: banana
+    shape: banana
+    size: [56, 14]
+    color: [50, 210, 225]
+    angle_deg: 160
+    spin_deg_s: -8
+    position: [1150, 420]
+    velocity: [-12, 6]
+  # Medium.
+  - label: orange
+    size: [60, 60]
+    color: [25, 140, 245]
+    position: [500, 120]
+    velocity: [10, 8]
+  # Big ones, near the camera: larger than a tile overlap, so tiles cut them.
+  - label: apple
+    size: [240, 226]
+    color: [40, 40, 180]
+    position: [640, 512]
+    velocity: [-6, 4]
+  - label: banana
+    shape: banana
+    size: [320, 76]
+    color: [40, 215, 235]
+    angle_deg: -15
+    spin_deg_s: 4
+    position: [330, 380]
+    velocity: [8, 3]

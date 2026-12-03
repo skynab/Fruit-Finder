@@ -838,6 +838,16 @@ Next, roughly in order (what each needs in brackets):
 6. Real two-machine test of frame streaming (bandwidth, drops) [second PC, wired link].
 7. Small fruit: tiled or ROI inference for blueberries/single grapes, decided on the
    real scene [real footage].
+   **Tiling done (2026-12-02):** `--detector=tiled:SPEC` (`TiledDetector`) runs SPEC on
+   overlapping full-resolution tiles plus one full-frame pass; tile boxes cut by an inner
+   tile edge (or stopping short of it inside a bigger same-class full-frame box) are
+   dropped, duplicates merged, one class per fruit. `--tile_zoom` enlarges the tiles,
+   `--tile_roi` limits them to where small fruit can be. On the new `small_fruit` scene
+   (1280x1024, 24-64 px fruit, YOLOX-S COCO): recall 0.21 full frame -> 0.39 tiled ->
+   0.95 at zoom 2 (precision 1.00; MOTA 0.20 -> 0.92), at ~7 / ~21 passes per frame; big
+   fruit unchanged (`fruit_table`). Left: no model knows blueberries yet (Open Images has
+   no boxes; label them, or synthetic/cutout data), and the zoom, ROI and cost need
+   choosing on real footage (with `--async` the template tracker covers the slow passes).
 8. Phase 8: OSC output, saved video with overlays, runtime controls — only if needed
    (open question 7: who consumes the output).
 9. Phase 7 (optional): multi-camera 3D [calibration; open question 2].

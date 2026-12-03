@@ -31,6 +31,7 @@
 #include "fruitfinder/detection/detector_factory.hpp"
 #include "fruitfinder/detection/mono_switch_detector.hpp"
 #include "fruitfinder/detection/motion_gated_detector.hpp"
+#include "fruitfinder/detection/tiled_detector.hpp"
 #include "fruitfinder/detection/eval.hpp"
 #include "fruitfinder/detection/oracle_detector.hpp"
 #include "fruitfinder/io/label_truth.hpp"
@@ -68,9 +69,11 @@ constexpr const char* kKeys =
     "{images_fps     |  | frame rate for image folders (default 30)}"
     "{speed          |  | playback speed for file sources, 0 = as fast as possible (default 1)}"
     "{loop           |  | restart file sources when they end}"
-    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC (fixed camera: SPEC only where things move), blobs:SPEC (every moving blob, named by SPEC when sure), or oracle (synthetic only)}"
+    "{detector d     |  | none, classical, background, dnn:MODEL.yaml, MODEL.onnx, motion:SPEC (fixed camera: SPEC only where things move), blobs:SPEC (every moving blob, named by SPEC when sure), tiled:SPEC (small fruit: SPEC on full-resolution tiles), or oracle (synthetic only)}"
     "{mono_detector  |  | detector for grayscale frames (Mono on, mono cameras), e.g. a grayscale-trained dnn:MODEL.yaml}"
     "{catalog        |  | fruit catalog YAML for the classical detector (default built-in)}"
+    "{tile_zoom      |  | tiled:SPEC: network pixels per frame pixel in the tiles (default 1; 2 finds smaller fruit, 4x the cost)}"
+    "{tile_roi       |  | tiled:SPEC: tile only this part of the frame, x,y,w,h in pixels (default all)}"
     "{eval           |  | score detections and tracks against ground truth (synthetic sources, or --truth)}"
     "{truth          |  | labels for --eval on recorded footage: CVAT MOT 1.1 export (gt.txt + labels.txt, or its folder) or a ground-truth CSV}"
     "{oracle_noise   |  | --detector=oracle: box centre jitter in px}"
@@ -118,6 +121,8 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("detector")) c.detector = a.get<std::string>("detector");
     if (a.has("mono_detector")) c.mono_detector = a.get<std::string>("mono_detector");
     if (a.has("catalog")) c.catalog = a.get<std::string>("catalog");
+    if (a.has("tile_zoom")) c.tile_zoom = a.get<double>("tile_zoom");
+    if (a.has("tile_roi")) c.tile_roi = a.get<std::string>("tile_roi");
     if (a.has("eval")) c.eval = true;
     if (a.has("oracle_noise")) c.oracle_noise = a.get<double>("oracle_noise");
     if (a.has("oracle_miss")) c.oracle_miss = a.get<double>("oracle_miss");
@@ -293,6 +298,40 @@ int main(int argc, char** argv) {
             detector = std::make_unique<MonoSwitchDetector>(std::move(detector), std::move(mono_det));
         }
     }
+    if (detector) {
+        // --tile_zoom / --tile_roi for every tiled:SPEC (colour, mono, inside motion:).
+        TiledDetector::Options tile_opts;
+        tile_opts.zoom = static_cast<float>(cfg.tile_zoom);
+        if (!cfg.tile_roi.empty()) {
+            int x = 0, y = 0, w = 0, h = 0;
+            char tail = 0;
+            if (std::sscanf(cfg.tile_roi.c_str(), "%d,%d,%d,%d%c", &x, &y, &w, &h, &tail) != 4 ||
+                x < 0 || y < 0 || w <= 0 || h <= 0) {
+                logError("--tile_roi must be x,y,w,h in pixels, e.g. 0,300,1280,500");
+                return 2;
+            }
+            tile_opts.roi = cv::Rect(x, y, w, h);
+        }
+        if (cfg.tile_zoom <= 0.0 || cfg.tile_zoom > 8.0) {
+            logError("--tile_zoom must be > 0 and <= 8");
+            return 2;
+        }
+        const std::function<void(IDetector&)> setTiles = [&](IDetector& d) {
+            if (auto* tiled = dynamic_cast<TiledDetector*>(&d)) {
+                auto o = tiled->options();
+                o.zoom = tile_opts.zoom;
+                o.roi = tile_opts.roi;
+                tiled->setOptions(o);
+                setTiles(tiled->inner());
+            } else if (auto* sw = dynamic_cast<MonoSwitchDetector*>(&d)) {
+                setTiles(sw->colour());
+                setTiles(sw->mono());
+            } else if (auto* gate = dynamic_cast<MotionGatedDetector*>(&d)) {
+                setTiles(gate->inner());
+            }
+        };
+        setTiles(*detector);
+    }
     auto* motion_gate = dynamic_cast<MotionGatedDetector*>(detector.get());
     // Filter (fruit class, confidence cutoff, count) in front of everything that consumes
     // detections (tracker, outputs, eval); the viewer's sliders change it while running.
@@ -319,6 +358,8 @@ int main(int argc, char** argv) {
                 lowerFloor(sw->mono());
             } else if (auto* gate = dynamic_cast<MotionGatedDetector*>(&d)) {
                 lowerFloor(gate->inner());
+            } else if (auto* tiled = dynamic_cast<TiledDetector*>(&d)) {
+                lowerFloor(tiled->inner());
             }
         };
         lowerFloor(*detector);

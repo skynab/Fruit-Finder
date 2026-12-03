@@ -17,6 +17,8 @@ namespace fruitfinder {
 ///   background           moving blobs against a learned background (class unknown)
 ///   motion:SPEC          fixed camera: SPEC runs only where something moved and its
 ///                        detections must lie on moving pixels (MotionGatedDetector)
+///   tiled:SPEC           small fruit: SPEC runs on full-resolution tiles of the frame plus
+///                        once on the whole frame (TiledDetector)
 ///
 /// On failure returns nullptr with ok = false (and logs why).
 [[nodiscard]] DetectorPtr makeDetector(std::string_view spec, const FruitCatalog& catalog,
