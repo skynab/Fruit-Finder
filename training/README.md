@@ -257,8 +257,8 @@ judge models on real images.
 Continuing from that checkpoint overnight (`--init data/oi_cpu_run/last.pth --steps 15000`,
 7.4 hours) reached **mAP 0.488, AP50 0.633**. AP50 per class: watermelon 0.82, apple 0.80,
 lemon 0.77, pear 0.75, pineapple 0.67, orange 0.59, grape 0.56, banana 0.52, strawberry
-0.19. Exported as `tools\run.cmd`'s default detector (used whenever the file exists; a fresh
-clone falls back to YOLOX-S):
+0.19. Exported for `tools\run.cmd -Detector fruit-colour` (it was the default detector until it
+missed a backlit green banana on the webcam that YOLOX-S found; YOLOX-S is the default now):
 
 ```sh
 training/.venv/Scripts/python training/export_onnx.py --exp training/exps/fruit_yolox_tiny.py \

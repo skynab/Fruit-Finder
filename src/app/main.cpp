@@ -38,6 +38,7 @@
 #include "fruitfinder/sources/replay_source.hpp"
 #include "fruitfinder/tracking/track_eval.hpp"
 #include "fruitfinder/tracking/tracker.hpp"
+#include "fruitfinder/viz/roi_panel.hpp"
 #include "fruitfinder/io/frame_stream.hpp"
 #include "fruitfinder/io/recording.hpp"
 #include "fruitfinder/output/track_output.hpp"
@@ -99,6 +100,7 @@ constexpr const char* kKeys =
     "{frames n       |  | stop after this many frames}"
     "{headless       |  | run without a window}"
     "{view           |  | viewer: minimal (default; fruit boxes and a status line) or full (all tracks, info panel); v key switches}"
+    "{roi            |  | viewer: start with the zoom panel of the primary (most confident) fruit on the right; z key toggles}"
     "{only           |  | detect and track one fruit class only, e.g. apple (viewer: Fruit slider or c key)}"
     "{max_fruit      |  | track at most this many fruit, most confident first; 0 = unlimited (default)}"
     "{min_conf       |  | ignore detections below this confidence, 0..1 (default 0.3)}"
@@ -151,6 +153,7 @@ void applyArgs(const cv::CommandLineParser& a, AppConfig& c) {
     if (a.has("frames")) c.frames = a.get<int>("frames");
     if (a.has("headless")) c.headless = true;
     if (a.has("view")) c.view = a.get<std::string>("view");
+    if (a.has("roi")) c.roi = true;
     if (a.has("only")) c.only = a.get<std::string>("only");
     if (a.has("max_fruit")) c.max_fruit = a.get<int>("max_fruit");
     if (a.has("min_conf")) c.min_conf = a.get<double>("min_conf");
@@ -549,6 +552,8 @@ int main(int argc, char** argv) {
     bool overlay = true;
     bool full_view = cfg.view == "full";
     bool show_truth = true;
+    bool show_roi = cfg.roi;
+    RoiPanel roi;
 
     const auto seekTo = [&](int64_t target) {
         if (!source->seekable()) {
@@ -751,7 +756,7 @@ int main(int argc, char** argv) {
                 lines.push_back(state + "   (h = help)");
                 drawInfoPanel(view, lines);
             }
-            viewer->show(view);
+            viewer->show(show_roi ? roi.compose(view, frame.image, tracker.tracks(), shown_filter) : view);
 
             bool quit = false;
             bool mono_key = false;
@@ -790,6 +795,12 @@ int main(int argc, char** argv) {
                     break;
                 case ViewerCommand::ToggleGroundTruth:
                     show_truth = !show_truth;
+                    break;
+                case ViewerCommand::ToggleRoi:
+                    show_roi = !show_roi;
+                    if (paused) {
+                        seekTo(source->position() - 1);  // redraw the paused frame
+                    }
                     break;
                 case ViewerCommand::ToggleMono:
                     mono_key = true;

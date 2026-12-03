@@ -25,7 +25,9 @@
     "replay:DIR", "net:HOST:PORT" or "optitrack". Default: the fruit-crossing test scene.
 
 .PARAMETER Detector
-    auto (default): fruit-colour when models/fruit_colour_tiny.onnx exists, else yolox-s.
+    auto (default): yolox-s. On real webcam scenes it beats our CPU-trained fruit-colour
+    model (a green banana, backlit: 0.82 against nothing at 416 px), so it is the default
+    even where models/fruit_colour_tiny.onnx exists; pass -Detector fruit-colour for that.
     fruit-colour (our YOLOX-Tiny trained on the CPU on real colour photos, 9 classes:
     models/fruit_colour_tiny.onnx, not downloadable, see training/README.md), yolox-s (COCO
     model: banana, apple, orange; downloaded on first use), yolox-nano, fruit (our
@@ -219,9 +221,9 @@ try {
     $colourFruitModel = "dnn:config/models/fruit_colour_tiny.yaml"
     $haveColourFruitModel = Test-Path "models\fruit_colour_tiny.onnx"
     if ($Detector -eq "auto") {
-        # Our own colour model sees all 9 trained fruit on real photos; it is not
-        # downloadable, so a fresh clone falls back to the COCO model.
-        $Detector = if ($haveColourFruitModel) { "fruit-colour" } else { "yolox-s" }
+        # The COCO model: only banana, apple and orange, but far more reliable on real
+        # scenes than our CPU-trained colour model (see .PARAMETER Detector).
+        $Detector = "yolox-s"
     }
     $detArg = switch ($Detector) {
         "yolox-s"      { "dnn:config/models/yolox_s_coco.yaml" }

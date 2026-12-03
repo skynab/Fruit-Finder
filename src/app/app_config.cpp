@@ -79,6 +79,7 @@ bool loadAppConfig(const std::filesystem::path& path, AppConfig& cfg) {
         readInto(root, "frames", cfg.frames);
         readInto(root, "headless", cfg.headless);
         readInto(root, "view", cfg.view);
+        readInto(root, "roi", cfg.roi);
         readInto(root, "only", cfg.only);
         readInto(root, "max_fruit", cfg.max_fruit);
         readInto(root, "min_conf", cfg.min_conf);
